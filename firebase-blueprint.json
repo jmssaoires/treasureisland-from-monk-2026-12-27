@@ -1,0 +1,246 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player account summary & adventurer identity stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Player adventurer display name shown inside the game."
+        },
+        "avatarGender": {
+          "type": "string",
+          "enum": ["female", "male"],
+          "description": "Selected hero character gender."
+        },
+        "avatarBaseStyleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Selected base character style preset ID."
+        },
+        "level": {
+          "type": "number",
+          "description": "Current RPG adventurer level (1 to 200)."
+        },
+        "coins": {
+          "type": "number",
+          "description": "Current Maple coins balance (0 to 9999999)."
+        },
+        "totalStars": {
+          "type": "number",
+          "description": "Total collected unit stars (0 to 500)."
+        },
+        "schemaVersion": {
+          "type": "number",
+          "description": "Schema version identifier (1)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "avatarGender",
+        "avatarBaseStyleId",
+        "level",
+        "coins",
+        "totalStars",
+        "schemaVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerCloudSave": {
+      "title": "PlayerCloudSave",
+      "description": "Full cross-device game save document storing progress, customization, pets, treehouse, cafe, affix grimoire, weather, learning analytics, and mistake book as native Firestore maps.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase UID matching parent userId."
+        },
+        "saveSlot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Save slot identifier matching document saveId (e.g. main)."
+        },
+        "schemaVersion": {
+          "type": "number",
+          "description": "Cloud save schema version (1)."
+        },
+        "summaryLevel": {
+          "type": "number",
+          "description": "Snapshot RPG level (1 to 200)."
+        },
+        "summaryCoins": {
+          "type": "number",
+          "description": "Snapshot Maple coins (0 to 9999999)."
+        },
+        "summaryStars": {
+          "type": "number",
+          "description": "Snapshot total stars (0 to 500)."
+        },
+        "deviceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Short label of the browser/device that saved this snapshot."
+        },
+        "progressData": {
+          "type": "object",
+          "description": "Native Firestore Map containing sanitized PlayerProgress data."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud save was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest save synchronization."
+        }
+      },
+      "required": [
+        "uid",
+        "saveSlot",
+        "schemaVersion",
+        "summaryLevel",
+        "summaryCoins",
+        "summaryStars",
+        "deviceLabel",
+        "progressData",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicShowcase": {
+      "title": "PublicShowcase",
+      "description": "Zero-PII public adventurer showcase card for Island Plaza leaderboards, OOTD likes, and Treehouse visits.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "bioEn": { "type": "string", "maxLength": 100 },
+        "avatarGender": { "type": "string", "enum": ["female", "male"] },
+        "avatarBaseStyle": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hairColor": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "outfitLookMode": { "type": "string", "enum": ["base_style", "equipment"] },
+        "hideBattleHat": { "type": "boolean" },
+        "equippedCosmetics": { "type": "object" },
+        "treehouseThemeId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "placedFurniture": { "type": "object" },
+        "activePetId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "number" },
+        "totalStars": { "type": "number" },
+        "towerBestFloor": { "type": "number" },
+        "alchemyWordsCount": { "type": "number" },
+        "cafeReputation": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "schemaVersion": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "bioEn",
+        "avatarGender",
+        "avatarBaseStyle",
+        "hairColor",
+        "jobId",
+        "outfitLookMode",
+        "hideBattleHat",
+        "equippedCosmetics",
+        "treehouseThemeId",
+        "placedFurniture",
+        "activePetId",
+        "level",
+        "totalStars",
+        "towerBestFloor",
+        "alchemyWordsCount",
+        "cafeReputation",
+        "streakDays",
+        "likesCount",
+        "schemaVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShowcaseLike": {
+      "title": "ShowcaseLike",
+      "description": "Deduplicated starlight like record per visitor UID.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "likerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "likerUid", "createdAt"]
+    },
+    "GuestbookNote": {
+      "title": "GuestbookNote",
+      "description": "Short English blessing left by a visiting adventurer in another player's Treehouse guestbook.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorGender": { "type": "string", "enum": ["female", "male"] },
+        "authorStyle": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageEn": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "authorUid", "authorName", "authorGender", "authorStyle", "messageEn", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private per-user adventurer profile document; strictly owner-only read/write, no collection listing."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/PlayerCloudSave" },
+      "description": "Private per-user cloud save snapshot under the parent user document; strictly owner-only with Master Gate parent verification."
+    },
+    "/publicShowcase/{userId}": {
+      "schema": { "$ref": "#/entities/PublicShowcase" },
+      "description": "Public zero-PII showcase document for Island Plaza leaderboards, OOTD likes, and Treehouse visits."
+    },
+    "/publicShowcase/{userId}/likes/{likerUid}": {
+      "schema": { "$ref": "#/entities/ShowcaseLike" },
+      "description": "One-per-visitor starlight like document atomically paired with likesCount updates."
+    },
+    "/publicShowcase/{userId}/guestbook/{noteId}": {
+      "schema": { "$ref": "#/entities/GuestbookNote" },
+      "description": "Short English visitor blessings on a player's Treehouse guestbook."
+    }
+  }
+}

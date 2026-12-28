@@ -3,9 +3,11 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Camera,
   CheckCircle2,
   Coffee,
   Compass,
+  Crown,
   Hammer,
   MapPin,
   ScrollText,
@@ -51,6 +53,8 @@ interface IslandTownViewProps {
   onEnterWorldBoss: () => void;
   onEnterPartyQuest: () => void;
   onOpenTreehouse: () => void;
+  onOpenFashionShow: () => void;
+  onOpenStarTower: () => void;
   onOpenCharacterHub: (tab?: 'stats' | 'skills' | 'equip' | 'atelier' | 'shop' | 'bestiary') => void;
   onOpenQuestCenter: () => void;
   onAcceptQuest: (questId: string) => void;
@@ -115,6 +119,8 @@ export function IslandTownView({
   onEnterWorldBoss,
   onEnterPartyQuest,
   onOpenTreehouse,
+  onOpenFashionShow,
+  onOpenStarTower,
   onOpenCharacterHub,
   onOpenQuestCenter,
   onAcceptQuest,
@@ -219,6 +225,7 @@ export function IslandTownView({
   const pausedRef = useRef(paused);
   const modalOpenRef = useRef(false);
   const nearbyIdRef = useRef<TownStation['id'] | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const playerRef = useRef({
     x: 420,
@@ -242,17 +249,38 @@ export function IslandTownView({
 
   useEffect(() => {
     pausedRef.current = paused;
-    if (paused) keysRef.current.clear();
+    if (paused) {
+      keysRef.current.clear();
+      touchRef.current = { left: false, right: false, up: false, down: false };
+    }
   }, [paused]);
 
   useEffect(() => {
     modalOpenRef.current = npcDialogOpen || huntPickerOpen;
-    if (modalOpenRef.current) keysRef.current.clear();
+    if (modalOpenRef.current) {
+      keysRef.current.clear();
+      touchRef.current = { left: false, right: false, up: false, down: false };
+    }
   }, [huntPickerOpen, npcDialogOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 1800);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 1800);
   }, []);
 
   const spawnBurst = useCallback((x: number, y: number, color: string, count = 12) => {
@@ -1210,6 +1238,28 @@ export function IslandTownView({
           </button>
           <button
             type="button"
+            onClick={() => {
+              audioEngine.playPortal();
+              onOpenFashionShow();
+            }}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#D14F7E] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#B43F6A]"
+          >
+            <Camera className="h-4 w-4" />
+            主题穿搭秀
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playPortal();
+              onOpenStarTower();
+            }}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#3B5FA6] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#2F4E8C]"
+          >
+            <Crown className="h-4 w-4" />
+            无尽星塔
+          </button>
+          <button
+            type="button"
             onClick={triggerMobility}
             disabled={mobCd > 0}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D5] bg-white px-3.5 py-2 text-xs font-extrabold text-[#1E2A22] hover:bg-[#F3F7EE] disabled:opacity-55"
@@ -1234,6 +1284,9 @@ export function IslandTownView({
             onPointerLeave={() => {
               touchRef.current.left = false;
             }}
+            onPointerCancel={() => {
+              touchRef.current.left = false;
+            }}
             className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#DCE5D5] bg-white text-[#1E2A22] active:bg-[#EAF4EA]"
           >
             <ArrowLeft className="h-5 w-5" />
@@ -1248,6 +1301,9 @@ export function IslandTownView({
               touchRef.current.right = false;
             }}
             onPointerLeave={() => {
+              touchRef.current.right = false;
+            }}
+            onPointerCancel={() => {
               touchRef.current.right = false;
             }}
             className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#DCE5D5] bg-white text-[#1E2A22] active:bg-[#EAF4EA]"

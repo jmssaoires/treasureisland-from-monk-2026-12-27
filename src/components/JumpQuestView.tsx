@@ -143,11 +143,13 @@ function buildQuizOptions(target: VocabEntry, pool: VocabEntry[]): VocabEntry[] 
     if (chosen.length >= 4) break;
     if (!chosen.some((x) => isMeaningConflicting(x, cand))) chosen.push(cand);
   }
-  while (chosen.length < 4 && pool.length > 0) {
-    const extra = pool[Math.floor(Math.random() * pool.length)];
-    if (!chosen.some((x) => x.word.toLowerCase() === extra.word.toLowerCase())) {
-      chosen.push(extra);
-    } else break;
+  if (chosen.length < 4) {
+    for (const extra of shuffle(pool)) {
+      if (chosen.length >= 4) break;
+      if (!chosen.some((x) => x.word.toLowerCase() === extra.word.toLowerCase())) {
+        chosen.push(extra);
+      }
+    }
   }
   return shuffle(chosen);
 }
@@ -233,15 +235,22 @@ export function JumpQuestView({
   const pausedRef = useRef(paused);
   const modalOpenRef = useRef(false);
   const completedRef = useRef(false);
+  const lastAltPctRef = useRef(0);
 
   useEffect(() => {
     pausedRef.current = paused;
-    if (paused) keysRef.current.clear();
+    if (paused) {
+      keysRef.current.clear();
+      touchRef.current = { left: false, right: false };
+    }
   }, [paused]);
 
   useEffect(() => {
     modalOpenRef.current = Boolean(quizModal);
-    if (quizModal) keysRef.current.clear();
+    if (quizModal) {
+      keysRef.current.clear();
+      touchRef.current = { left: false, right: false };
+    }
   }, [quizModal]);
 
   const spawnBurst = useCallback((x: number, y: number, color: string, count = 14) => {
@@ -580,7 +589,10 @@ export function JumpQuestView({
         const desiredCamY = Math.max(0, Math.min(TOWER_H - VIEW_H, p.y - VIEW_H * 0.56));
         camYRef.current += (desiredCamY - camYRef.current) * 0.12;
         const pct = Math.max(0, Math.min(100, Math.round(((GROUND_Y - p.y) / (GROUND_Y - 170)) * 100)));
-        setAltitudePct(pct);
+        if (pct !== lastAltPctRef.current) {
+          lastAltPctRef.current = pct;
+          setAltitudePct(pct);
+        }
       }
 
       // Particles update
@@ -835,6 +847,7 @@ export function JumpQuestView({
             onPointerDown={() => (touchRef.current.left = true)}
             onPointerUp={() => (touchRef.current.left = false)}
             onPointerLeave={() => (touchRef.current.left = false)}
+            onPointerCancel={() => (touchRef.current.left = false)}
             className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#DCE5D5] bg-white text-[#1E2A22]"
           >
             <ArrowLeft className="h-5 w-5" />
@@ -845,6 +858,7 @@ export function JumpQuestView({
             onPointerDown={() => (touchRef.current.right = true)}
             onPointerUp={() => (touchRef.current.right = false)}
             onPointerLeave={() => (touchRef.current.right = false)}
+            onPointerCancel={() => (touchRef.current.right = false)}
             className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#DCE5D5] bg-white text-[#1E2A22]"
           >
             <ArrowRight className="h-5 w-5" />

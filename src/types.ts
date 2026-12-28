@@ -16,7 +16,13 @@ export type GameScreen =
   | 'CHARACTER_HUB'
   | 'QUEST_CENTER'
   | 'TREEHOUSE'
+  | 'FASHION_SHOW'
+  | 'STAR_TOWER'
+  | 'AFFIX_ALCHEMY'
+  | 'ISLAND_PLAZA'
+  | 'LEARNING_REPORT'
   | 'PET_HUB'
+  | 'ZHONGKAO_CAMP'
   | 'MISTAKE_BOOK';
 
 export type GradeId = '7A' | '7B' | '8A' | '8B' | '9A';
@@ -168,6 +174,12 @@ export interface MistakeRecord {
   streakCorrect: number;
   lastWrongAt: number;
   mastered: boolean;
+  /** Ebbinghaus / SM-2 memory stage (0..5 -> intervals [0, 1, 2, 4, 7, 15] days) */
+  memoryStage?: number;
+  /** Timestamp (ms) when this word is next due for Ebbinghaus review */
+  nextReviewAt?: number;
+  /** Last reviewed timestamp (ms) */
+  lastReviewedAt?: number;
 }
 
 export interface AudioPrefs {
@@ -287,6 +299,8 @@ export interface DerivedStats {
   totalStars: number;
   activeSets: ActiveSetBonus[];
   bestiaryBonus: BestiaryBonusSummary;
+  starChartBonus?: StarChartBonusSummary;
+  petBonus?: PetEvolutionBonusSummary;
 }
 
 export interface ClassMobilityDef {
@@ -395,7 +409,8 @@ export type ConsumableKey =
   | 'starScroll'
   | 'shieldScroll'
   | 'resetScroll'
-  | 'potentialCube';
+  | 'potentialCube'
+  | 'petBiscuit';
 
 export interface ConsumableBag {
   hpPotion: number;
@@ -405,6 +420,7 @@ export interface ConsumableBag {
   shieldScroll: number;
   resetScroll: number;
   potentialCube: number;
+  petBiscuit: number;
 }
 
 export interface ShopItemDef {
@@ -552,6 +568,14 @@ export interface RpgStatsTotals {
   cosmeticsCrafted: number;
   teaChatsCompleted: number;
   furnitureCrafted: number;
+  fashionShowsDone?: number;
+  towerBestFloor?: number;
+  petsEvolved?: number;
+  mistakesPurified?: number;
+  storyChaptersRead?: number;
+  alchemyWordsForged?: number;
+  cafeCustomersServed?: number;
+  weatherWondersCompleted?: number;
 }
 
 export type PronunciationGrade = 'S' | 'A' | 'B' | 'C';
@@ -808,6 +832,324 @@ export interface AvatarBaseStyleDef {
   blushOpacity: number;
 }
 
+export type PetEvolutionStage = 1 | 2 | 3;
+
+export interface PetGrowthRecord {
+  xp: number;
+  stage: PetEvolutionStage;
+  fedCount: number;
+}
+
+export interface PetEvolutionBonusSummary {
+  petId: string;
+  stage: PetEvolutionStage;
+  stageName: string;
+  activeSkillName: string;
+  atk: number;
+  hp: number;
+  critPct: number;
+  expPct: number;
+  coinPct: number;
+  dropPct: number;
+  mistakeGuardPct: number;
+}
+
+export type StarChartArchetype = 'crit' | 'guard' | 'fortune' | 'fury' | 'scholar';
+
+export interface StarChartBonusSummary {
+  equippedIds: string[];
+  atk: number;
+  hp: number;
+  critPct: number;
+  expPct: number;
+  coinPct: number;
+  dropPct: number;
+  mistakeGuardPct: number;
+  resonanceId: string | null;
+  resonanceName: string | null;
+  resonanceDesc: string | null;
+}
+
+export interface FashionShowEntry {
+  id: string;
+  themeId: string;
+  themeTitle: string;
+  grade: 'S' | 'A' | 'B';
+  score: number;
+  ootdSentenceEn: string;
+  ootdSentenceZh: string;
+  usedVoice: boolean;
+  avatarGender: AvatarGender;
+  avatarBaseStyle: AvatarBaseStyleId;
+  hairColor: string;
+  equippedCosmetics: CosmeticLoadout;
+  outfitLookMode: OutfitLookMode;
+  createdAt: number;
+}
+
+export interface FashionShowState {
+  bestScores: Record<string, number>;
+  completedThemeIds: string[];
+  lookbook: FashionShowEntry[];
+  totalShows: number;
+}
+
+export type TowerBlessingEffectKey =
+  | 'combo_meteor'
+  | 'mistake_shield'
+  | 'vampiric_heal'
+  | 'crit_overdrive'
+  | 'double_coins'
+  | 'oracle_hint'
+  | 'voice_supernova'
+  | 'frost_stasis'
+  | 'atk_boost'
+  | 'boss_slayer';
+
+export interface TowerBlessingDef {
+  id: string;
+  name: string;
+  enName: string;
+  rarity: ItemRarity;
+  desc: string;
+  shortTag: string;
+  accentColor: string;
+  effectKey: TowerBlessingEffectKey;
+}
+
+export interface TowerMilestoneDef {
+  id: string;
+  floor: number;
+  title: string;
+  rewardCoins: number;
+  rewardExp: number;
+  rewardBiscuits: number;
+  rewardStarRibbon: number;
+  rewardPotentialCubes?: number;
+}
+
+export interface StarTowerState {
+  bestFloor: number;
+  totalRuns: number;
+  claimedMilestones: string[];
+}
+
+export interface PartnerStoryState {
+  completedChapterIds: string[];
+  customNicknames: Partial<Record<PartnerId, string>>;
+  unlockedLetters: string[];
+}
+
+export interface MistPurificationState {
+  purifiedTotal: number;
+  claimedMilestones: string[];
+}
+
+/* ── Affix Alchemy Deckbuilder Types ──────────────────────────────────────── */
+
+export type AffixCardRole = 'prefix' | 'root' | 'suffix';
+
+export interface AffixCardDef {
+  id: string;
+  role: AffixCardRole;
+  text: string;
+  meaningZh: string;
+  rarity: ItemRarity;
+  starter: boolean;
+  accentColor: string;
+}
+
+export type AlchemyEffectKind = 'strike' | 'shield' | 'heal' | 'weaken' | 'draw' | 'legendary';
+
+export interface AffixWordRecipe {
+  word: string;
+  prefixId: string | null;
+  rootId: string;
+  suffixId: string | null;
+  phonetic: string;
+  pos: string;
+  meaningZh: string;
+  breakdownZh: string;
+  exampleEn: string;
+  exampleZh: string;
+  effectKind: AlchemyEffectKind;
+  effectName: string;
+  effectDesc: string;
+  damage: number;
+  shield: number;
+  heal: number;
+  drawCards: number;
+  weakenEnemy: boolean;
+  isLegendary?: boolean;
+}
+
+export interface AlchemyMilestoneDef {
+  id: string;
+  targetWords: number;
+  title: string;
+  rewardCoins: number;
+  rewardBiscuits: number;
+  rewardStarRibbon: number;
+  passiveAtk: number;
+  passiveInt: number;
+}
+
+export interface AffixAlchemyState {
+  discoveredWords: string[];
+  unlockedCardIds: string[];
+  runsCleared: number;
+  claimedMilestones: string[];
+}
+
+/* ── Treehouse Café Management Types ──────────────────────────────────────── */
+
+export type CafeFlavorTag = 'warm' | 'sweet' | 'floral' | 'fruity' | 'creamy' | 'crispy';
+
+export interface CafeDishDef {
+  id: string;
+  nameZh: string;
+  nameEn: string;
+  descZh: string;
+  flavorTags: CafeFlavorTag[];
+  basePrice: number;
+  unlockCoins: number;
+  unlockRecipe: Partial<CraftMaterialsBag>;
+  accentColor: string;
+  starter?: boolean;
+}
+
+export interface CafeServiceReplyOption {
+  en: string;
+  zh: string;
+  quality: 'best' | 'good' | 'ok';
+  tipBonus: number;
+  repBonus: number;
+  customerReactionEn: string;
+  customerReactionZh: string;
+  tipZh: string;
+}
+
+export interface CafeCustomerDef {
+  id: string;
+  name: string;
+  role: string;
+  avatarColor: string;
+  accentColor: string;
+  weatherExclusive?: WeatherId;
+  orderEn: string;
+  orderZh: string;
+  preferredDishIds: string[];
+  preferredFlavors: CafeFlavorTag[];
+  replies: CafeServiceReplyOption[];
+}
+
+export interface TreehouseCafeState {
+  reputation: number;
+  unlockedDishIds: string[];
+  totalServed: number;
+  totalRevenue: number;
+  lastShiftDate: string;
+  shiftsToday: number;
+}
+
+/* ── Dynamic Island Weather & Sky Events Types ────────────────────────────── */
+
+export type WeatherId =
+  | 'sunny_meadow'
+  | 'sakura_rain'
+  | 'starfall_night'
+  | 'misty_dawn'
+  | 'rainbow_shower';
+
+export interface WeatherWonderOption {
+  en: string;
+  zh: string;
+  quality: 'best' | 'good';
+  responseEn: string;
+  responseZh: string;
+  grammarTipZh: string;
+}
+
+export interface WeatherDef {
+  id: WeatherId;
+  nameZh: string;
+  nameEn: string;
+  taglineZh: string;
+  buffLabel: string;
+  expPct: number;
+  coinPct: number;
+  dropPct: number;
+  affinityPct: number;
+  cafeBoostFlavor: CafeFlavorTag;
+  skyTop: string;
+  skyMid: string;
+  skyBottom: string;
+  accentColor: string;
+  isNight?: boolean;
+  wonderTitle: string;
+  wonderNpcName: string;
+  wonderPromptEn: string;
+  wonderPromptZh: string;
+  wonderOptions: WeatherWonderOption[];
+  wonderRewardCoins: number;
+  wonderRewardBiscuits: number;
+  wonderRewardMat: CraftMaterialKey;
+}
+
+export interface IslandWeatherState {
+  overrideWeatherId: WeatherId | null;
+  overrideDate: string;
+  lastShiftDate: string;
+  shiftsToday: number;
+  claimedWonderDate: string;
+  claimedWonderWeatherId: WeatherId | null;
+  loggedWeatherIds: WeatherId[];
+  totalWondersDone: number;
+}
+
+export interface DailyStudyLogEntry {
+  words: number;
+  grammar: number;
+  reading: number;
+  phonics: number;
+  speaking: number;
+  reviews: number;
+}
+
+export interface LearningAnalyticsState {
+  checkInDates: string[];
+  lastCheckInRewardDate?: string;
+  streakDays: number;
+  bestStreakDays: number;
+  makeupCards: number;
+  dailyShieldDate: string;
+  dailyShieldDone: boolean;
+  weeklyLog: Record<string, DailyStudyLogEntry>;
+  plazaLikesGivenDate: string;
+  plazaLikesGivenToday: number;
+}
+
+export interface ZhongkaoProgressState {
+  clozeBestScores: Record<string, number>; // passageId -> 0..100
+  clozeCompletedCount: number;
+  essaysGradedCount: number;
+  bestEssayScore: number; // 0..15 Zhongkao official scale
+  lastEssayTopic?: string;
+}
+
+export type MysteryEggTier = 'meadow' | 'starlight' | 'legendary';
+
+export interface MysteryEggsBag {
+  meadow: number;
+  starlight: number;
+  legendary: number;
+}
+
+export interface DailyMysteryShopState {
+  date: string;
+  boughtOfferIds: string[];
+}
+
 export interface RpgState {
   level: number;
   exp: number;
@@ -829,6 +1171,22 @@ export interface RpgState {
   hideBattleHat: boolean;
   pqCleared: Record<string, number>;
   treehouse: TreehouseState;
+  petGrowth: Record<string, PetGrowthRecord>;
+  starChartSlots: [string | null, string | null, string | null];
+  fashionShow: FashionShowState;
+  starTower: StarTowerState;
+  partnerStories: PartnerStoryState;
+  mistPurification: MistPurificationState;
+  affixAlchemy: AffixAlchemyState;
+  treehouseCafe: TreehouseCafeState;
+  islandWeather: IslandWeatherState;
+  learningAnalytics: LearningAnalyticsState;
+  zhongkao?: ZhongkaoProgressState;
+  mysteryEggs?: MysteryEggsBag;
+  shinyPetIds?: string[];
+  totalEggsHatched?: number;
+  dailyMysteryShop?: DailyMysteryShopState;
+  onboardingDone?: boolean;
   activeQuestIds: string[];
   questProgress: Record<string, number>;
   completedQuestIds: string[];
@@ -867,8 +1225,10 @@ export interface LootDropSummary {
   starScrolls: number;
   expCharms: number;
   potentialCubes?: number;
+  petBiscuits?: number;
   monsterCards?: Array<{ monsterId: string; count: number }>;
   materials?: Partial<CraftMaterialsBag>;
+  mysteryEggs?: Partial<MysteryEggsBag>;
 }
 
 export interface RewardSummary {
@@ -894,6 +1254,8 @@ export interface RewardSummary {
   leveledUp?: boolean;
   newLevel?: number;
   maxCombo?: number;
+  revengeDoubleCoins?: number;
+  feverCoinsEarned?: number;
   loot?: LootDropSummary;
   newlyUnlockedMedals?: string[];
   claimableQuestsCount?: number;

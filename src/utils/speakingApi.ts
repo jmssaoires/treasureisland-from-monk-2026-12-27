@@ -127,11 +127,24 @@ export async function evaluatePronunciationWithAI(params: {
   mode: 'word' | 'sentence';
   meaningZh?: string;
 }): Promise<PronunciationEvalResult> {
-  const res = await fetch('/api/pronunciation-eval', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+  let res: Response;
+  try {
+    res = await fetch('/api/pronunciation-eval', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('AI 语音评测超时，请检查网络或重试');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
@@ -142,11 +155,17 @@ export async function evaluatePronunciationWithAI(params: {
     );
   }
 
+  const clampPct = (v: unknown) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(100, Math.round(n)));
+  };
+
   return {
-    score: Number(data.score) || 0,
-    accuracy: Number(data.accuracy) || 0,
-    fluency: Number(data.fluency) || 0,
-    completeness: Number(data.completeness) || 0,
+    score: clampPct(data.score),
+    accuracy: clampPct(data.accuracy),
+    fluency: clampPct(data.fluency),
+    completeness: clampPct(data.completeness),
     grade: (['S', 'A', 'B', 'C'].includes(String(data.grade))
       ? String(data.grade)
       : 'C') as PronunciationGrade,

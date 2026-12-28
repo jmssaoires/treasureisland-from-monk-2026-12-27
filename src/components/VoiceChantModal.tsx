@@ -20,7 +20,14 @@ import {
   PRONUNCIATION_POWER_TABLE,
 } from '../utils/speakingApi';
 
-export type VoiceChantContext = 'hunt' | 'boss' | 'party' | 'practice' | 'tea';
+export type VoiceChantContext =
+  | 'hunt'
+  | 'boss'
+  | 'party'
+  | 'practice'
+  | 'tea'
+  | 'fashion'
+  | 'tower';
 
 interface VoiceChantModalProps {
   open: boolean;
@@ -112,9 +119,32 @@ export function VoiceChantModal({
 
   useEffect(() => {
     return () => {
+      abortedRef.current = true;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
       cleanupRecordingHardware();
+      stopSpeaking();
     };
   }, [cleanupRecordingHardware]);
+
+  const cancelAndClose = useCallback(() => {
+    abortedRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    cleanupRecordingHardware();
+    stopSpeaking();
+    onClose();
+  }, [cleanupRecordingHardware, onClose]);
 
   const stopRecordingAndEvaluate = useCallback(() => {
     const mr = mediaRecorderRef.current;
@@ -153,6 +183,10 @@ export function VoiceChantModal({
           autoGainControl: true,
         },
       });
+      if (abortedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
       const mime = pickSupportedAudioMime();
@@ -279,21 +313,24 @@ export function VoiceChantModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && phase !== 'evaluating') {
-        if (phase === 'recording') stopRecordingAndEvaluate();
-        onClose();
+      if (ev.key === 'Escape') {
+        cancelAndClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, open, phase, stopRecordingAndEvaluate]);
+  }, [cancelAndClose, open]);
 
   if (!open) return null;
 
   const power = result ? PRONUNCIATION_POWER_TABLE[result.grade] : null;
   const isLongSentence = mode === 'sentence' || targetText.length > 22;
   const titleText =
-    context === 'tea'
+    context === 'fashion'
+      ? 'AI 穿搭秀英语 T 台宣言'
+      : context === 'tower'
+      ? 'AI 无尽星塔天籁爆发'
+      : context === 'tea'
       ? 'AI 树屋暖茶口语心意'
       : context === 'party'
       ? 'AI 真言密语门吟唱'
@@ -303,7 +340,11 @@ export function VoiceChantModal({
       ? 'AI 声纹魔法吟唱'
       : 'AI 英语口语声纹评测';
   const subtitleText =
-    context === 'tea'
+    context === 'fashion'
+      ? '自信读出你的英文 OOTD 穿搭介绍，评委将根据流利度赠送最高 +12 舞台加分！'
+      : context === 'tower'
+      ? '大声读出星塔真言释放天籁必杀，瞬间重创本层星塔守卫！'
+      : context === 'tea'
       ? '用自然温暖的语气读出这句英语，A/S 级可得额外好感与星尘丝带'
       : context === 'party'
       ? '大声念出真言开启水晶门，评级越高全队增益越强'
@@ -341,10 +382,7 @@ export function VoiceChantModal({
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (phase === 'recording') stopRecordingAndEvaluate();
-              onClose();
-            }}
+            onClick={cancelAndClose}
             aria-label="关闭口语吟唱"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#D7E2D6] bg-white text-[#586B60] hover:text-[#1D2E25]"
           >

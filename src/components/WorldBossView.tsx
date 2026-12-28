@@ -137,11 +137,13 @@ function buildCoreOptions(target: VocabEntry, pool: VocabEntry[]): VocabEntry[] 
     if (chosen.length >= 4) break;
     if (!chosen.some((x) => isMeaningConflicting(x, cand))) chosen.push(cand);
   }
-  while (chosen.length < 4 && pool.length > 0) {
-    const extra = pool[Math.floor(Math.random() * pool.length)];
-    if (!chosen.some((x) => x.word.toLowerCase() === extra.word.toLowerCase())) {
-      chosen.push(extra);
-    } else break;
+  if (chosen.length < 4) {
+    for (const extra of shuffle(pool)) {
+      if (chosen.length >= 4) break;
+      if (!chosen.some((x) => x.word.toLowerCase() === extra.word.toLowerCase())) {
+        chosen.push(extra);
+      }
+    }
   }
   return shuffle(chosen);
 }

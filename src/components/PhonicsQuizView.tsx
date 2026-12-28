@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -44,6 +44,7 @@ export function PhonicsQuizView({
   const [showHint, setShowHint] = useState(false);
   const [wrongCount, setWrongCount] = useState(0);
   const [earnedPreview, setEarnedPreview] = useState(0);
+  const completedRef = useRef(false);
 
   const current = questions[index];
 
@@ -89,6 +90,8 @@ export function PhonicsQuizView({
   const handleNext = () => {
     audioEngine.playClick();
     if (index + 1 >= questions.length) {
+      if (completedRef.current) return;
+      completedRef.current = true;
       const reward = computeGrammarReward(wrongCount, questions.length, coinMultiplier);
       onComplete({
         starsEarned: reward.starsEarned,

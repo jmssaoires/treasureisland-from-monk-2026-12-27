@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  Cloud,
   Coins,
+  LogIn,
   MessageSquareWarning,
   Music,
   Play,
@@ -17,10 +20,13 @@ import type {
   ContinentTheme,
   CosmeticSlot,
   CosmeticVisualId,
+  FashionShowEntry,
   GameScreen,
   JobId,
   LootDropSummary,
+  MistakeRecord,
   OutfitLookMode,
+  PartnerId,
   PlayerProgress,
   PronunciationEvalResult,
   QuestDef,
@@ -32,9 +38,12 @@ import type {
   TreehouseThemeId,
   UnitData,
   VocabEntry,
+  WeatherId,
 } from './types';
 import { AVATAR_GENDER_META, getAvatarBaseStyleById } from './data/partyAtelierData';
+import { getPetStageForXp } from './data/depthSystemsData';
 import {
+  COMPANION_PETS,
   CONTINENTS,
   getAllUnits,
   getContinentById,
@@ -42,6 +51,7 @@ import {
 } from './data';
 import {
   getEquipmentTemplate,
+  getLocalDateString,
   getTier2JobFor,
   getTier3JobFor,
   getWorldBossByContinent,
@@ -52,39 +62,61 @@ import {
 import {
   advanceJob,
   allocateStatPoint,
+  applyAlchemyRunComplete,
+  applyCafeShiftComplete,
+  applyFashionShowResult,
+  applyMistPurified,
   applyQuestEvent,
+  applyStarTowerRun,
   applyTeaChatCompletion,
   attemptStarForce,
   autoAllocateRecommendedStats,
+  claimAlchemyMilestone,
+  claimDailyCheckIn,
   claimPartnerAffinityMilestone,
+  claimPurificationMilestone,
+  claimTowerMilestone,
+  claimWeatherWonder,
+  completePartnerStoryChapter,
   computeDerivedStats,
   countClaimableQuests,
   craftCosmeticItem,
   craftTreehouseFurniture,
   craftTreehouseTheme,
   createOwnedEquipment,
+  equipStarChartCard,
   evaluateAutoMedals,
+  feedPetBiscuit,
+  getActiveWeatherId,
   getQuestStatus,
   grantExpToRpg,
+  markDailyShieldComplete,
   mergeLootIntoRpg,
   placeTreehouseFurniture,
+  recordStudyActivity,
   refreshDailyBountiesIfNeeded,
   rerollEquipmentPotentials,
   resetAllocatedStats,
   setTreehouseTheme,
+  shiftIslandWeather,
   toggleTreehouseBestiaryDisplay,
+  unlockCafeDish,
   upgradeSkill,
+  useMakeupCardForYesterday,
 } from './utils/rpgEngine';
 import {
+  getDueMistakeRecords,
   loadProgress,
   mergeCustomUnits,
   recordMistake,
   recordReviewCorrect,
   saveProgress,
 } from './utils/storage';
-import { audioEngine } from './utils/audio';
+import { audioEngine, stopSpeaking } from './utils/audio';
 import { PetAvatar } from './components/PetAvatar';
 import { HeroPaperDoll } from './components/HeroPaperDoll';
+import { ScenicBackdropImage } from './components/GameItemIcon';
+import { ILLUSTRATED_ASSETS } from './data/illustratedAssets';
 import { WorldMapView } from './components/WorldMapView';
 import { IslandTownView } from './components/IslandTownView';
 import { JumpQuestView } from './components/JumpQuestView';
@@ -96,7 +128,9 @@ import {
   TreehouseView,
   type TeaChatCompletePayload,
   type TeaChatCompletionSummary,
+  type TreehouseTab,
 } from './components/TreehouseView';
+import type { CafeShiftCompletePayload } from './components/TreehouseCafePanel';
 import { CharacterHubView, type CharacterHubTab } from './components/CharacterHubView';
 import { QuestCenterView } from './components/QuestCenterView';
 import { ArenaGameView } from './components/ArenaGameView';
@@ -107,9 +141,31 @@ import { ReadingQuestView } from './components/ReadingQuestView';
 import { PhonicsQuizView } from './components/PhonicsQuizView';
 import { PetHubView } from './components/PetHubView';
 import { MistakeBookView } from './components/MistakeBookView';
+import { FashionShowView } from './components/FashionShowView';
+import { StarTowerView } from './components/StarTowerView';
+import { AffixAlchemyView } from './components/AffixAlchemyView';
+import { IslandPlazaView } from './components/IslandPlazaView';
+import { LearningReportView } from './components/LearningReportView';
+import { ZhongkaoCampView } from './components/ZhongkaoCampView';
+import { NewPlayerGuideModal } from './components/NewPlayerGuideModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { GitHubSyncModal } from './components/GitHubSyncModal';
 import { FeedbackModal } from './components/FeedbackModal';
+import { AccountModal, type CloudConflictState } from './components/AccountModal';
+import { auth, FIREBASE_CONFIG_META, isQuotaExceededError } from './firebase';
+import {
+  computeProgressFingerprint,
+  computeProgressRichness,
+  loadCloudProfileAndSave,
+  sanitizeDisplayName,
+  saveCloudProgressAtomic,
+  signInWithGooglePopup,
+  signOutGoogleAccount,
+  updateCloudDisplayName,
+} from './utils/cloudSync';
 import { buildWordWaves, getWaveKey } from './utils/curriculum';
+import { getFeatureUnlockState } from './utils/featureUnlocks';
 import { PRONUNCIATION_POWER_TABLE } from './utils/speakingApi';
 import { addBreadcrumb, setReporterContext } from './utils/bugReporter';
 
@@ -124,6 +180,11 @@ export default function App() {
   const progressRef = useRef(progress);
   progressRef.current = progress;
 
+  const commitProgress = useCallback((next: PlayerProgress) => {
+    progressRef.current = next;
+    setProgress(next);
+  }, []);
+
   const [screen, setScreen] = useState<GameScreen>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -132,16 +193,47 @@ export default function App() {
       return 'TITLE';
     }
   });
+
+  useEffect(() => {
+    stopSpeaking();
+    if (screen !== 'MAPLE_HUNT') {
+      setStarterWarmupActive(false);
+    }
+  }, [screen]);
   const [activeUnitId, setActiveUnitId] = useState<string>('g7a-s1');
   const [activeWaveIdx, setActiveWaveIdx] = useState<number>(0);
   const [activeBossContinentId, setActiveBossContinentId] = useState<string>('meadow');
   const [activeTownContinentId, setActiveTownContinentId] = useState<string>('meadow');
   const [lastMapContinentId, setLastMapContinentId] = useState<string>('meadow');
   const [charHubInitialTab, setCharHubInitialTab] = useState<CharacterHubTab>('stats');
+  const [treehouseInitialTab, setTreehouseInitialTab] = useState<TreehouseTab>('tea');
+  const shieldReviewActiveRef = useRef(false);
+  const [starterWarmupActive, setStarterWarmupActive] = useState(false);
+  const starterWarmupRef = useRef(false);
+  starterWarmupRef.current = starterWarmupActive;
   const [reviewWords, setReviewWords] = useState<VocabEntry[]>([]);
   const [reward, setReward] = useState<RewardSummary | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+
+  // Firebase Auth & Cloud Save state
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [cloudDisplayName, setCloudDisplayName] = useState('浮岛冒险家');
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'syncing' | 'saved' | 'error'>('idle');
+  const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudConflict, setCloudConflict] = useState<CloudConflictState | null>(null);
+  const [cloudHydrated, setCloudHydrated] = useState(false);
+
+  const cloudDisplayNameRef = useRef(cloudDisplayName);
+  cloudDisplayNameRef.current = cloudDisplayName;
+  const hasCloudProfileRef = useRef(false);
+  const hasCloudSaveRef = useRef(false);
+  const lastSyncedFingerprintRef = useRef<string | null>(null);
+  const syncInFlightRef = useRef(false);
+  const authSessionSeqRef = useRef(0);
 
   const allUnits = useMemo(() => getAllUnits(progress.customUnits), [progress.customUnits]);
   const allVocabPool = useMemo(() => allUnits.flatMap((u) => u.words), [allUnits]);
@@ -184,6 +276,10 @@ export default function App() {
     () => getPetById(progress.activePetId),
     [progress.activePetId]
   );
+  const activePetStage = useMemo(
+    () => getPetStageForXp(progress.rpg.petGrowth?.[activePet.id]?.xp ?? 0),
+    [activePet.id, progress.rpg.petGrowth]
+  );
   const derived = useMemo(
     () => computeDerivedStats(progress.rpg, activePet),
     [progress.rpg, activePet]
@@ -212,10 +308,410 @@ export default function App() {
       Boolean(getTier3JobFor(progress.rpg.jobId)));
   const unspentPointsCount = progress.rpg.apAvailable + progress.rpg.spAvailable;
 
-  // Persist progress whenever it changes
+  // Persist progress locally whenever it changes
   useEffect(() => {
     saveProgress(progress);
   }, [progress]);
+
+  // Sync per-continent dynamic BGM melody theme based on active scene
+  useEffect(() => {
+    if (screen === 'WORLD_BOSS') {
+      audioEngine.setContinentTheme(activeBossContinent.id);
+    } else if (screen === 'ISLAND_TOWN' || screen === 'JUMP_QUEST') {
+      audioEngine.setContinentTheme(activeTownContinent.id);
+    } else if (screen === 'STAR_TOWER' || screen === 'ISLAND_PLAZA') {
+      audioEngine.setContinentTheme('cloud-citadel');
+    } else if (
+      screen === 'MAPLE_HUNT' ||
+      screen === 'ARENA' ||
+      screen === 'UNIT_PREVIEW' ||
+      screen === 'SHIELD_BOSS' ||
+      screen === 'GRAMMAR_QUIZ' ||
+      screen === 'READING_QUEST' ||
+      screen === 'PHONICS_QUIZ'
+    ) {
+      audioEngine.setContinentTheme(activeContinent.id);
+    } else {
+      audioEngine.setContinentTheme(lastMapContinentId);
+    }
+  }, [
+    screen,
+    activeBossContinent.id,
+    activeTownContinent.id,
+    activeContinent.id,
+    lastMapContinentId,
+  ]);
+
+  const formatCloudError = useCallback((err: unknown): string => {
+    if (isQuotaExceededError(err)) {
+      return `今日免费云端读写额度已用完（太平洋时间午夜重置），你的本机进度已安全保存；如需更高额度，可在 Firebase 控制台（项目 ${FIREBASE_CONFIG_META.projectId}）升级方案。`;
+    }
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (code === 'auth/popup-blocked') {
+      return '浏览器拦截了 Google 登录弹窗，请允许本页面弹窗后重试。';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return '已取消 Google 登录，你仍可以访客身份继续在本地游玩。';
+    }
+    if (code === 'auth/network-request-failed') {
+      return '网络连接不稳定，暂时无法连接云端存档服务，本机存档已保留。';
+    }
+    return err instanceof Error && err.message
+      ? err.message
+      : '云端同步遇到临时波动，本机进度已安全保存，请稍后重试。';
+  }, []);
+
+  // Subscribe to Firebase Auth & hydrate cloud save on sign-in
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      const seq = ++authSessionSeqRef.current;
+
+      if (!user) {
+        setAuthUser(null);
+        setAuthReady(true);
+        setCloudHydrated(false);
+        setCloudConflict(null);
+        setCloudSyncStatus('idle');
+        setCloudError(null);
+        setLastSyncedAtMs(null);
+        setCloudDisplayName('浮岛冒险家');
+        hasCloudProfileRef.current = false;
+        hasCloudSaveRef.current = false;
+        lastSyncedFingerprintRef.current = null;
+        return;
+      }
+
+      setAuthUser(user);
+      setAuthReady(true);
+      setCloudError(null);
+
+      if (!user.emailVerified) {
+        setCloudHydrated(false);
+        setCloudSyncStatus('error');
+        setCloudError('当前 Google 账号邮箱尚未完成验证，暂无法启用云端同步。');
+        return;
+      }
+
+      const fallbackName = sanitizeDisplayName(user.displayName, '浮岛冒险家');
+      setCloudDisplayName(fallbackName);
+      setCloudSyncStatus('syncing');
+
+      try {
+        const loaded = await loadCloudProfileAndSave(user.uid);
+        if (seq !== authSessionSeqRef.current) return;
+
+        hasCloudProfileRef.current = loaded.hasProfile;
+        hasCloudSaveRef.current = loaded.hasSave;
+
+        const effectiveName = loaded.profile?.displayName ?? fallbackName;
+        setCloudDisplayName(effectiveName);
+
+        if (!loaded.hasSave || !loaded.cloudProgress) {
+          const currentLocal = progressRef.current;
+          const saved = await saveCloudProgressAtomic({
+            uid: user.uid,
+            displayName: effectiveName,
+            progress: currentLocal,
+            hasExistingProfile: loaded.hasProfile,
+            hasExistingSave: false,
+          });
+          if (seq !== authSessionSeqRef.current) return;
+
+          hasCloudProfileRef.current = true;
+          hasCloudSaveRef.current = true;
+          lastSyncedFingerprintRef.current = computeProgressFingerprint(currentLocal);
+          setLastSyncedAtMs(saved.savedAtMs);
+          setCloudSyncStatus('saved');
+          setCloudConflict(null);
+          setCloudHydrated(true);
+          return;
+        }
+
+        const localNow = progressRef.current;
+        const cloudFp = computeProgressFingerprint(loaded.cloudProgress);
+        const localFp = computeProgressFingerprint(localNow);
+
+        if (cloudFp === localFp) {
+          lastSyncedFingerprintRef.current = cloudFp;
+          setLastSyncedAtMs(loaded.saveUpdatedAtMs ?? Date.now());
+          setCloudSyncStatus('saved');
+          setCloudConflict(null);
+          setCloudHydrated(true);
+          return;
+        }
+
+        const localRichness = computeProgressRichness(localNow);
+        if (localRichness <= 10) {
+          const merged: PlayerProgress = {
+            ...loaded.cloudProgress,
+            customUnits: localNow.customUnits,
+            rpg: refreshDailyBountiesIfNeeded(loaded.cloudProgress.rpg),
+          };
+          commitProgress(merged);
+          lastSyncedFingerprintRef.current = computeProgressFingerprint(merged);
+          setLastSyncedAtMs(loaded.saveUpdatedAtMs ?? Date.now());
+          setCloudSyncStatus('saved');
+          setCloudConflict(null);
+          setCloudHydrated(true);
+          return;
+        }
+
+        // Both local and cloud have meaningful differing progress: let the user decide safely
+        setCloudConflict({
+          cloudProgress: loaded.cloudProgress,
+          cloudProfile: loaded.profile ?? {
+            uid: user.uid,
+            displayName: effectiveName,
+            avatarGender: loaded.cloudProgress.rpg.avatarGender,
+            avatarBaseStyleId: loaded.cloudProgress.rpg.avatarBaseStyle,
+            level: loaded.cloudProgress.rpg.level,
+            coins: loaded.cloudProgress.coins,
+            totalStars: Object.values(loaded.cloudProgress.unitStars ?? {}).reduce(
+              (sum, s) => sum + (Number.isFinite(s) ? s : 0),
+              0
+            ),
+            updatedAtMs: loaded.saveUpdatedAtMs,
+          },
+          cloudUpdatedAtMs: loaded.saveUpdatedAtMs,
+          cloudDeviceLabel: loaded.deviceLabel,
+        });
+        setCloudSyncStatus('idle');
+        setCloudHydrated(false);
+        setAccountOpen(true);
+      } catch (err) {
+        if (seq !== authSessionSeqRef.current) return;
+        setCloudSyncStatus('error');
+        setCloudError(formatCloudError(err));
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [commitProgress, formatCloudError]);
+
+  // Debounced auto-sync (2.5s) to Firestore whenever progress changes meaningfully
+  useEffect(() => {
+    if (!authReady || !authUser || !authUser.emailVerified || !cloudHydrated || cloudConflict) {
+      return;
+    }
+
+    const nextFp = computeProgressFingerprint(progress);
+    if (nextFp === lastSyncedFingerprintRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      if (syncInFlightRef.current) return;
+      const latestProgress = progressRef.current;
+      const latestFp = computeProgressFingerprint(latestProgress);
+      if (latestFp === lastSyncedFingerprintRef.current) return;
+
+      syncInFlightRef.current = true;
+      setCloudSyncStatus('syncing');
+      try {
+        const res = await saveCloudProgressAtomic({
+          uid: authUser.uid,
+          displayName: cloudDisplayNameRef.current,
+          progress: latestProgress,
+          hasExistingProfile: hasCloudProfileRef.current,
+          hasExistingSave: hasCloudSaveRef.current,
+        });
+        hasCloudProfileRef.current = true;
+        hasCloudSaveRef.current = true;
+        lastSyncedFingerprintRef.current = latestFp;
+        setLastSyncedAtMs(res.savedAtMs);
+        setCloudSyncStatus('saved');
+        setCloudError(null);
+      } catch (err) {
+        setCloudSyncStatus('error');
+        setCloudError(formatCloudError(err));
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    }, 2500);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [authReady, authUser, cloudConflict, cloudHydrated, formatCloudError, progress]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    setCloudError(null);
+    try {
+      await signInWithGooglePopup();
+    } catch (err) {
+      setCloudError(formatCloudError(err));
+    }
+  }, [formatCloudError]);
+
+  const handleSignOutAccount = useCallback(async () => {
+    setCloudError(null);
+    try {
+      if (
+        authUser &&
+        authUser.emailVerified &&
+        cloudHydrated &&
+        !cloudConflict &&
+        !syncInFlightRef.current
+      ) {
+        const latestProgress = progressRef.current;
+        const latestFp = computeProgressFingerprint(latestProgress);
+        if (latestFp !== lastSyncedFingerprintRef.current) {
+          await saveCloudProgressAtomic({
+            uid: authUser.uid,
+            displayName: cloudDisplayNameRef.current,
+            progress: latestProgress,
+            hasExistingProfile: hasCloudProfileRef.current,
+            hasExistingSave: hasCloudSaveRef.current,
+          }).catch(() => {});
+        }
+      }
+      await signOutGoogleAccount();
+    } catch (err) {
+      setCloudError(formatCloudError(err));
+    }
+  }, [authUser, cloudConflict, cloudHydrated, formatCloudError]);
+
+  const handleSaveDisplayName = useCallback(
+    async (nextName: string) => {
+      if (!authUser || !authUser.emailVerified) return;
+      setCloudError(null);
+      try {
+        if (hasCloudProfileRef.current) {
+          const savedName = await updateCloudDisplayName(authUser.uid, nextName);
+          setCloudDisplayName(savedName);
+        } else {
+          const res = await saveCloudProgressAtomic({
+            uid: authUser.uid,
+            displayName: nextName,
+            progress: progressRef.current,
+            hasExistingProfile: false,
+            hasExistingSave: hasCloudSaveRef.current,
+          });
+          hasCloudProfileRef.current = true;
+          hasCloudSaveRef.current = true;
+          lastSyncedFingerprintRef.current = computeProgressFingerprint(progressRef.current);
+          setCloudDisplayName(res.profile.displayName);
+          setLastSyncedAtMs(res.savedAtMs);
+          setCloudSyncStatus('saved');
+        }
+      } catch (err) {
+        setCloudError(formatCloudError(err));
+        throw err;
+      }
+    },
+    [authUser, formatCloudError]
+  );
+
+  const handleSyncCloudNow = useCallback(async () => {
+    if (!authUser || !authUser.emailVerified) return;
+    setCloudError(null);
+    setCloudSyncStatus('syncing');
+    syncInFlightRef.current = true;
+    try {
+      const latestProgress = progressRef.current;
+      const res = await saveCloudProgressAtomic({
+        uid: authUser.uid,
+        displayName: cloudDisplayNameRef.current,
+        progress: latestProgress,
+        hasExistingProfile: hasCloudProfileRef.current,
+        hasExistingSave: hasCloudSaveRef.current,
+      });
+      hasCloudProfileRef.current = true;
+      hasCloudSaveRef.current = true;
+      lastSyncedFingerprintRef.current = computeProgressFingerprint(latestProgress);
+      setLastSyncedAtMs(res.savedAtMs);
+      setCloudSyncStatus('saved');
+      setCloudHydrated(true);
+    } catch (err) {
+      setCloudSyncStatus('error');
+      setCloudError(formatCloudError(err));
+      throw err;
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, [authUser, formatCloudError]);
+
+  const handlePullFromCloud = useCallback(async () => {
+    if (!authUser || !authUser.emailVerified) return;
+    setCloudError(null);
+    setCloudSyncStatus('syncing');
+    try {
+      const loaded = await loadCloudProfileAndSave(authUser.uid);
+      hasCloudProfileRef.current = loaded.hasProfile;
+      hasCloudSaveRef.current = loaded.hasSave;
+      if (loaded.profile) {
+        setCloudDisplayName(loaded.profile.displayName);
+      }
+      if (loaded.hasSave && loaded.cloudProgress) {
+        const merged: PlayerProgress = {
+          ...loaded.cloudProgress,
+          customUnits: progressRef.current.customUnits,
+          rpg: refreshDailyBountiesIfNeeded(loaded.cloudProgress.rpg),
+        };
+        commitProgress(merged);
+        lastSyncedFingerprintRef.current = computeProgressFingerprint(merged);
+        setLastSyncedAtMs(loaded.saveUpdatedAtMs ?? Date.now());
+        setCloudSyncStatus('saved');
+        setCloudHydrated(true);
+      } else {
+        setCloudSyncStatus('idle');
+        setCloudError('云端暂无已保存记录，请点击「立即同步到云端」创建云端存档。');
+      }
+    } catch (err) {
+      setCloudSyncStatus('error');
+      setCloudError(formatCloudError(err));
+      throw err;
+    }
+  }, [authUser, commitProgress, formatCloudError]);
+
+  const handleResolveConflictUseCloud = useCallback(() => {
+    if (!cloudConflict) return;
+    const merged: PlayerProgress = {
+      ...cloudConflict.cloudProgress,
+      customUnits: progressRef.current.customUnits,
+      rpg: refreshDailyBountiesIfNeeded(cloudConflict.cloudProgress.rpg),
+    };
+    commitProgress(merged);
+    lastSyncedFingerprintRef.current = computeProgressFingerprint(merged);
+    setLastSyncedAtMs(cloudConflict.cloudUpdatedAtMs ?? Date.now());
+    setCloudConflict(null);
+    setCloudHydrated(true);
+    setCloudSyncStatus('saved');
+    setCloudError(null);
+  }, [cloudConflict, commitProgress]);
+
+  const handleResolveConflictUseLocal = useCallback(async () => {
+    if (!authUser || !authUser.emailVerified) return;
+    setCloudError(null);
+    setCloudSyncStatus('syncing');
+    syncInFlightRef.current = true;
+    try {
+      const latestProgress = progressRef.current;
+      const res = await saveCloudProgressAtomic({
+        uid: authUser.uid,
+        displayName: cloudDisplayNameRef.current,
+        progress: latestProgress,
+        hasExistingProfile: hasCloudProfileRef.current,
+        hasExistingSave: hasCloudSaveRef.current,
+      });
+      hasCloudProfileRef.current = true;
+      hasCloudSaveRef.current = true;
+      lastSyncedFingerprintRef.current = computeProgressFingerprint(latestProgress);
+      setLastSyncedAtMs(res.savedAtMs);
+      setCloudConflict(null);
+      setCloudHydrated(true);
+      setCloudSyncStatus('saved');
+    } catch (err) {
+      setCloudSyncStatus('error');
+      setCloudError(formatCloudError(err));
+      throw err;
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, [authUser, formatCloudError]);
 
   // Keep audio engine in sync
   useEffect(() => {
@@ -245,6 +741,10 @@ export default function App() {
         ? '主题组队副本 PQ'
         : screen === 'TREEHOUSE'
         ? '浮岛树屋 · 暖茶小筑'
+        : screen === 'FASHION_SHOW'
+        ? '浮岛主题穿搭秀'
+        : screen === 'STAR_TOWER'
+        ? '无尽星光爬塔'
         : '';
     setReporterContext(screen, unitInfo);
     addBreadcrumb(`进入 ${screen}${unitInfo ? ` · ${unitInfo}` : ''}`);
@@ -314,8 +814,14 @@ export default function App() {
 
   const handleReviewCorrect = useCallback((word: VocabEntry) => {
     setProgress((p) => {
+      const wasMastered = Boolean(p.mistakes[word.id]?.mastered);
       const nextMistakes = recordReviewCorrect(p.mistakes, word.id);
-      let nextRpg = applyQuestEvent(p.rpg, 'mistake_review', 1);
+      const nowMastered = Boolean(nextMistakes[word.id]?.mastered);
+      let nextRpg =
+        !wasMastered && nowMastered
+          ? applyMistPurified(p.rpg, 1)
+          : applyQuestEvent(p.rpg, 'mistake_review', 1);
+      nextRpg = recordStudyActivity(nextRpg, { reviews: 1 });
       nextRpg = evaluateAutoMedals(nextRpg, p.unlockedPets.length).rpg;
       return {
         ...p,
@@ -367,6 +873,7 @@ export default function App() {
           nextCoins += power.bonusCoins;
           nextRpg = grantExpToRpg(nextRpg, power.bonusExp).rpg;
         }
+        nextRpg = recordStudyActivity(nextRpg, { speaking: 1 });
         nextRpg = evaluateAutoMedals(nextRpg, p.unlockedPets.length).rpg;
         return {
           ...p,
@@ -416,14 +923,35 @@ export default function App() {
       if (!isReview) {
         nextRpg = applyQuestEvent(nextRpg, 'unit_clear', 1);
       }
-      const expRes = grantExpToRpg(nextRpg, res.expEarned);
+      nextRpg = recordStudyActivity(
+        nextRpg,
+        isReview ? { reviews: Math.max(1, res.correctKills) } : { words: Math.max(1, res.correctKills) }
+      );
+      const levelBefore = cur.rpg.level;
+      let shieldBonusCoins = 0;
+      let shieldBonusExp = 0;
+      if (isReview && shieldReviewActiveRef.current) {
+        const shieldRes = markDailyShieldComplete(nextRpg);
+        nextRpg = shieldRes.rpg;
+        shieldBonusCoins = shieldRes.rewardCoins;
+        shieldBonusExp = shieldRes.rewardExp;
+        shieldReviewActiveRef.current = false;
+      }
+      const expBonus =
+        !isReview && starterWarmupRef.current ? Math.max(0, 110 - res.expEarned) : 0;
+      const wasStarterWarmup = !isReview && starterWarmupRef.current;
+      if (wasStarterWarmup) {
+        starterWarmupRef.current = false;
+        setStarterWarmupActive(false);
+      }
+      const expRes = grantExpToRpg(nextRpg, res.expEarned + expBonus);
       const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
       const finalRpg = medalRes.rpg;
       const claimable = countClaimableQuests(finalRpg);
 
-      setProgress({
+      commitProgress({
         ...cur,
-        coins: cur.coins + res.coinsEarned,
+        coins: cur.coins + res.coinsEarned + shieldBonusCoins,
         unitStars: isReview
           ? cur.unitStars
           : {
@@ -444,15 +972,26 @@ export default function App() {
 
       setReward({
         unitId: activeUnit.id,
-        unitTitle: isReview ? '错题横版狩猎' : `${activeUnit.code} · ${activeUnit.title}`,
-        subLabel: !isReview && activeWaves.length > 1 ? activeWave?.label : undefined,
+        unitTitle: isReview
+          ? '错题横版狩猎'
+          : wasStarterWarmup
+          ? `${activeUnit.code} · 新手热身通关`
+          : `${activeUnit.code} · ${activeUnit.title}`,
+        subLabel:
+          shieldBonusCoins > 0
+            ? '今日错词小护盾已激活！'
+            : wasStarterWarmup
+            ? '30 秒首关热身完成！已解锁换装工坊、宠物与更多浮岛玩法'
+            : !isReview && activeWaves.length > 1
+            ? activeWave?.label
+            : undefined,
         starsEarned: res.starsEarned,
-        coinsEarned: res.coinsEarned,
+        coinsEarned: res.coinsEarned + shieldBonusCoins,
         wrongCount: res.wrongCount,
         mode: res.mode,
         newBest,
-        expEarned: res.expEarned,
-        leveledUp: expRes.leveledUp,
+        expEarned: res.expEarned + expBonus + shieldBonusExp,
+        leveledUp: finalRpg.level > levelBefore,
         newLevel: finalRpg.level,
         maxCombo: res.maxCombo,
         loot: res.loot,
@@ -461,7 +1000,15 @@ export default function App() {
       });
       setScreen('TREASURE_WIN');
     },
-    [activeUnit.code, activeUnit.id, activeUnit.title, activeWave?.label, activeWaves.length, safeWaveIdx]
+    [
+      activeUnit.code,
+      activeUnit.id,
+      activeUnit.title,
+      activeWave?.label,
+      activeWaves.length,
+      commitProgress,
+      safeWaveIdx,
+    ]
   );
 
   const handleWorldBossComplete = useCallback(
@@ -505,7 +1052,7 @@ export default function App() {
       const finalRpg = medalRes.rpg;
       const claimable = countClaimableQuests(finalRpg);
 
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins + res.coinsEarned,
         rpg: finalRpg,
@@ -530,7 +1077,14 @@ export default function App() {
       });
       setScreen('TREASURE_WIN');
     },
-    [activeBossContinent.id, activeBossContinent.name, activeWorldBoss.id, activeWorldBoss.name, activeWorldBoss.title]
+    [
+      activeBossContinent.id,
+      activeBossContinent.name,
+      activeWorldBoss.id,
+      activeWorldBoss.name,
+      activeWorldBoss.title,
+      commitProgress,
+    ]
   );
 
   const handleArenaComplete = useCallback(
@@ -551,11 +1105,12 @@ export default function App() {
       if (!isReview) {
         nextRpg = applyQuestEvent(nextRpg, 'unit_clear', 1);
       }
+      nextRpg = recordStudyActivity(nextRpg, isReview ? { reviews: 5 } : { words: 8 });
       const expRes = grantExpToRpg(nextRpg, expEarned);
       const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
       const finalRpg = medalRes.rpg;
 
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins + res.coinsEarned,
         unitStars: isReview
@@ -599,6 +1154,7 @@ export default function App() {
       activeUnit.title,
       activeWave?.label,
       activeWaves.length,
+      commitProgress,
       derived.expMultiplier,
       safeWaveIdx,
     ]
@@ -609,11 +1165,12 @@ export default function App() {
       const cur = progressRef.current;
       const prevCleared = Boolean(cur.grammarCleared[activeUnit.id]);
       const expEarned = Math.round((45 + res.starsEarned * 15) * derived.expMultiplier);
-      const nextRpg = applyQuestEvent(cur.rpg, 'unit_clear', 1);
+      let nextRpg = applyQuestEvent(cur.rpg, 'unit_clear', 1);
+      nextRpg = recordStudyActivity(nextRpg, { grammar: 1 });
       const expRes = grantExpToRpg(nextRpg, expEarned);
       const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
 
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins + res.coinsEarned,
         grammarCleared: { ...cur.grammarCleared, [activeUnit.id]: true },
@@ -636,7 +1193,7 @@ export default function App() {
       });
       setScreen('TREASURE_WIN');
     },
-    [activeUnit.code, activeUnit.id, activeUnit.title, derived.expMultiplier]
+    [activeUnit.code, activeUnit.id, activeUnit.title, commitProgress, derived.expMultiplier]
   );
 
   const handleReadingComplete = useCallback(
@@ -644,11 +1201,12 @@ export default function App() {
       const cur = progressRef.current;
       const prevCleared = Boolean(cur.readingCleared[activeUnit.id]);
       const expEarned = Math.round((50 + res.starsEarned * 15) * derived.expMultiplier);
-      const nextRpg = applyQuestEvent(cur.rpg, 'unit_clear', 1);
+      let nextRpg = applyQuestEvent(cur.rpg, 'unit_clear', 1);
+      nextRpg = recordStudyActivity(nextRpg, { reading: 1 });
       const expRes = grantExpToRpg(nextRpg, expEarned);
       const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
 
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins + res.coinsEarned,
         readingCleared: { ...cur.readingCleared, [activeUnit.id]: true },
@@ -671,7 +1229,7 @@ export default function App() {
       });
       setScreen('TREASURE_WIN');
     },
-    [activeUnit.code, activeUnit.id, activeUnit.title, derived.expMultiplier]
+    [activeUnit.code, activeUnit.id, activeUnit.title, commitProgress, derived.expMultiplier]
   );
 
   const handlePhonicsComplete = useCallback(
@@ -679,11 +1237,12 @@ export default function App() {
       const cur = progressRef.current;
       const prevCleared = Boolean(cur.phonicsCleared[activeUnit.id]);
       const expEarned = Math.round((45 + res.starsEarned * 15) * derived.expMultiplier);
-      const nextRpg = applyQuestEvent(cur.rpg, 'unit_clear', 1);
+      let nextRpg = applyQuestEvent(cur.rpg, 'unit_clear', 1);
+      nextRpg = recordStudyActivity(nextRpg, { phonics: 1 });
       const expRes = grantExpToRpg(nextRpg, expEarned);
       const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
 
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins + res.coinsEarned,
         phonicsCleared: { ...cur.phonicsCleared, [activeUnit.id]: true },
@@ -706,7 +1265,7 @@ export default function App() {
       });
       setScreen('TREASURE_WIN');
     },
-    [activeUnit.code, activeUnit.id, activeUnit.title, derived.expMultiplier]
+    [activeUnit.code, activeUnit.id, activeUnit.title, commitProgress, derived.expMultiplier]
   );
 
   const handleBossComplete = useCallback(
@@ -719,7 +1278,7 @@ export default function App() {
       const expRes = grantExpToRpg(nextRpg, expEarned);
       const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
 
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins + res.coinsEarned,
         unitStars: {
@@ -746,7 +1305,7 @@ export default function App() {
       });
       setScreen('TREASURE_WIN');
     },
-    [activeUnit.code, activeUnit.id, activeUnit.title, derived.expMultiplier]
+    [activeUnit.code, activeUnit.id, activeUnit.title, commitProgress, derived.expMultiplier]
   );
 
   /* ── Character, Equipment, Star Force, Shop & Quest Handlers ─────────────── */
@@ -773,10 +1332,14 @@ export default function App() {
   };
 
   const handleAdvanceJob = (jobId: JobId) => {
-    setProgress((p) => ({
-      ...p,
-      rpg: advanceJob(p.rpg, jobId),
-    }));
+    setProgress((p) => {
+      const advanced = advanceJob(p.rpg, jobId);
+      if (advanced === p.rpg) return p;
+      return {
+        ...p,
+        rpg: evaluateAutoMedals(advanced, p.unlockedPets.length).rpg,
+      };
+    });
   };
 
   const handleUpgradeSkill = (skillId: string) => {
@@ -834,7 +1397,7 @@ export default function App() {
       return { ok: false, succeeded: false, reason: res.reason, newStars: res.newStars };
     }
     const medalRes = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
-    setProgress({
+    commitProgress({
       ...cur,
       coins: res.coins,
       rpg: medalRes.rpg,
@@ -849,7 +1412,7 @@ export default function App() {
       return { ok: false, reason: res.reason };
     }
     const medalRes = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
-    setProgress({
+    commitProgress({
       ...cur,
       coins: res.coins,
       rpg: medalRes.rpg,
@@ -873,7 +1436,7 @@ export default function App() {
       const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
       const finalRpg = medalRes.rpg;
 
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins + res.coinsEarned,
         rpg: finalRpg,
@@ -897,58 +1460,61 @@ export default function App() {
       });
       setScreen('TREASURE_WIN');
     },
-    [activeTownContinent.id, activeTownContinent.name]
+    [activeTownContinent.id, activeTownContinent.name, commitProgress]
   );
 
-  const handlePartyQuestComplete = useCallback((payload: PartyQuestCompletePayload) => {
-    const cur = progressRef.current;
-    const prevClears = cur.rpg.pqCleared?.[payload.pqId] ?? 0;
-    const loot: LootDropSummary = {
-      equipmentTemplates: [],
-      hpPotions: 1,
-      mpPotions: 1,
-      starScrolls: payload.starsEarned === 3 ? 1 : 0,
-      expCharms: 0,
-      materials: payload.materials,
-    };
+  const handlePartyQuestComplete = useCallback(
+    (payload: PartyQuestCompletePayload) => {
+      const cur = progressRef.current;
+      const prevClears = cur.rpg.pqCleared?.[payload.pqId] ?? 0;
+      const loot: LootDropSummary = {
+        equipmentTemplates: [],
+        hpPotions: 1,
+        mpPotions: 1,
+        starScrolls: payload.starsEarned === 3 ? 1 : 0,
+        expCharms: 0,
+        materials: payload.materials,
+      };
 
-    let nextRpg = mergeLootIntoRpg(cur.rpg, loot);
-    nextRpg = {
-      ...nextRpg,
-      pqCleared: {
-        ...(nextRpg.pqCleared ?? {}),
-        [payload.pqId]: prevClears + 1,
-      },
-    };
-    nextRpg = applyQuestEvent(nextRpg, 'party_quest', 1);
-    const expRes = grantExpToRpg(nextRpg, payload.expEarned);
-    const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
-    const finalRpg = medalRes.rpg;
+      let nextRpg = mergeLootIntoRpg(cur.rpg, loot);
+      nextRpg = {
+        ...nextRpg,
+        pqCleared: {
+          ...(nextRpg.pqCleared ?? {}),
+          [payload.pqId]: prevClears + 1,
+        },
+      };
+      nextRpg = applyQuestEvent(nextRpg, 'party_quest', 1);
+      const expRes = grantExpToRpg(nextRpg, payload.expEarned);
+      const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
+      const finalRpg = medalRes.rpg;
 
-    setProgress({
-      ...cur,
-      coins: cur.coins + payload.coinsEarned,
-      rpg: finalRpg,
-    });
+      commitProgress({
+        ...cur,
+        coins: cur.coins + payload.coinsEarned,
+        rpg: finalRpg,
+      });
 
-    setReward({
-      unitId: payload.pqId,
-      unitTitle: payload.pqTitle,
-      subLabel: `同行伙伴：${payload.companionNames.join(' & ')}`,
-      starsEarned: payload.starsEarned,
-      coinsEarned: payload.coinsEarned,
-      wrongCount: payload.wrongCount,
-      mode: 'party_quest',
-      newBest: prevClears === 0,
-      expEarned: payload.expEarned,
-      leveledUp: expRes.leveledUp,
-      newLevel: finalRpg.level,
-      loot,
-      newlyUnlockedMedals: medalRes.newlyUnlocked,
-      claimableQuestsCount: countClaimableQuests(finalRpg),
-    });
-    setScreen('TREASURE_WIN');
-  }, []);
+      setReward({
+        unitId: payload.pqId,
+        unitTitle: payload.pqTitle,
+        subLabel: `同行伙伴：${payload.companionNames.join(' & ')}`,
+        starsEarned: payload.starsEarned,
+        coinsEarned: payload.coinsEarned,
+        wrongCount: payload.wrongCount,
+        mode: 'party_quest',
+        newBest: prevClears === 0,
+        expEarned: payload.expEarned,
+        leveledUp: expRes.leveledUp,
+        newLevel: finalRpg.level,
+        loot,
+        newlyUnlockedMedals: medalRes.newlyUnlocked,
+        claimableQuestsCount: countClaimableQuests(finalRpg),
+      });
+      setScreen('TREASURE_WIN');
+    },
+    [commitProgress]
+  );
 
   const handleCraftCosmetic = useCallback(
     (cosmeticId: CosmeticVisualId, perfectForge: boolean) => {
@@ -958,7 +1524,7 @@ export default function App() {
         return { ok: false, message: res.reason ?? '材料或枫币不足' };
       }
       const medalRes = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
-      setProgress({
+      commitProgress({
         ...cur,
         coins: res.coins,
         rpg: medalRes.rpg,
@@ -971,7 +1537,7 @@ export default function App() {
         bonusCoins: res.bonusCoins,
       };
     },
-    []
+    [commitProgress]
   );
 
   const handleEquipCosmetic = useCallback(
@@ -1046,9 +1612,34 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
 
-  const handleOpenTreehouse = useCallback(() => {
+  const handleOpenTreehouse = useCallback((initialTab: TreehouseTab = 'tea') => {
     audioEngine.playPortal();
+    setTreehouseInitialTab(initialTab);
     setScreen('TREEHOUSE');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleOpenIslandPlaza = useCallback(() => {
+    audioEngine.playPortal();
+    setScreen('ISLAND_PLAZA');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleOpenLearningReport = useCallback(() => {
+    audioEngine.playClick();
+    setScreen('LEARNING_REPORT');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleOpenFashionShow = useCallback(() => {
+    audioEngine.playPortal();
+    setScreen('FASHION_SHOW');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleOpenStarTower = useCallback(() => {
+    audioEngine.playPortal();
+    setScreen('STAR_TOWER');
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
 
@@ -1058,28 +1649,31 @@ export default function App() {
       const res = craftTreehouseFurniture(cur.rpg, cur.coins, furnitureId);
       if (!res.ok) return { ok: false, reason: res.reason };
       const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
-      setProgress({
+      commitProgress({
         ...cur,
         coins: res.coins,
         rpg: medalEval.rpg,
       });
       return { ok: true };
     },
-    []
+    [commitProgress]
   );
 
-  const handleCraftTreehouseTheme = useCallback((themeId: TreehouseThemeId) => {
-    const cur = progressRef.current;
-    const res = craftTreehouseTheme(cur.rpg, cur.coins, themeId);
-    if (!res.ok) return { ok: false, reason: res.reason };
-    const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
-    setProgress({
-      ...cur,
-      coins: res.coins,
-      rpg: medalEval.rpg,
-    });
-    return { ok: true };
-  }, []);
+  const handleCraftTreehouseTheme = useCallback(
+    (themeId: TreehouseThemeId) => {
+      const cur = progressRef.current;
+      const res = craftTreehouseTheme(cur.rpg, cur.coins, themeId);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return { ok: true };
+    },
+    [commitProgress]
+  );
 
   const handlePlaceTreehouseFurniture = useCallback(
     (slot: TreehouseSlot, furnitureId: TreehouseFurnitureId | null) => {
@@ -1119,7 +1713,7 @@ export default function App() {
       const cur = progressRef.current;
       const res = applyTeaChatCompletion(cur.rpg, cur.coins, payload);
       const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
-      setProgress({
+      commitProgress({
         ...cur,
         coins: res.coins,
         rpg: medalEval.rpg,
@@ -1138,21 +1732,338 @@ export default function App() {
         newlyUnlockedMedals: medalEval.newlyUnlocked,
       };
     },
-    []
+    [commitProgress]
   );
 
-  const handleClaimAffinityMilestone = useCallback((rewardId: string) => {
-    const cur = progressRef.current;
-    const res = claimPartnerAffinityMilestone(cur.rpg, cur.coins, rewardId);
-    if (!res.ok) return { ok: false, reason: res.reason };
-    const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
-    setProgress({
-      ...cur,
-      coins: res.coins,
-      rpg: medalEval.rpg,
-    });
-    return { ok: true, unlockedFurnitureName: res.unlockedFurnitureName };
+  const handleClaimAffinityMilestone = useCallback(
+    (rewardId: string) => {
+      const cur = progressRef.current;
+      const res = claimPartnerAffinityMilestone(cur.rpg, cur.coins, rewardId);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return { ok: true, unlockedFurnitureName: res.unlockedFurnitureName };
+    },
+    [commitProgress]
+  );
+
+  /* ── 5 Depth Systems Handlers ───────────────────────────────────────────── */
+
+  const handleFeedPet = useCallback(
+    (petId: string) => {
+      const cur = progressRef.current;
+      const res = feedPetBiscuit(cur.rpg, petId);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        rpg: medalEval.rpg,
+      });
+      return { ok: true, evolved: res.evolved, stageAfter: res.stageAfter };
+    },
+    [commitProgress]
+  );
+
+  const handleEquipStarChart = useCallback(
+    (slotIndex: 0 | 1 | 2, speciesId: string | null) => {
+      const cur = progressRef.current;
+      const res = equipStarChartCard(cur.rpg, slotIndex, speciesId);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        rpg: medalEval.rpg,
+      });
+      return { ok: true };
+    },
+    [commitProgress]
+  );
+
+  const handleCompleteFashionShow = useCallback(
+    (payload: {
+      entry: FashionShowEntry;
+      rewardCoins: number;
+      rewardExp: number;
+      rewardBiscuits: number;
+      rewardStarRibbon: number;
+    }) => {
+      const cur = progressRef.current;
+      const res = applyFashionShowResult(cur.rpg, cur.coins, payload);
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return {
+        leveledUp: res.leveledUp,
+        newLevel: res.newLevel,
+        isNewThemeBest: res.isNewThemeBest,
+      };
+    },
+    [commitProgress]
+  );
+
+  const handleCompleteStarTower = useCallback(
+    (payload: {
+      floorsCleared: number;
+      earnedCoins: number;
+      earnedExp: number;
+      earnedBiscuits: number;
+      earnedStarRibbon: number;
+    }) => {
+      const cur = progressRef.current;
+      const res = applyStarTowerRun(cur.rpg, cur.coins, payload);
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return {
+        leveledUp: res.leveledUp,
+        newLevel: res.newLevel,
+        isNewRecord: res.isNewRecord,
+      };
+    },
+    [commitProgress]
+  );
+
+  const handleClaimTowerMilestone = useCallback(
+    (milestoneId: string) => {
+      const cur = progressRef.current;
+      const res = claimTowerMilestone(cur.rpg, cur.coins, milestoneId);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return { ok: true };
+    },
+    [commitProgress]
+  );
+
+  const handleRecordMistakeWithLabel = useCallback((word: VocabEntry, unitLabel: string) => {
+    setProgress((p) => ({
+      ...p,
+      mistakes: recordMistake(p.mistakes, word, unitLabel),
+    }));
   }, []);
+
+  const handlePurifyMistakeCorrect = useCallback(
+    (vocabId: string) => {
+      const cur = progressRef.current;
+      const prevRec = cur.mistakes[vocabId];
+      if (!prevRec) return { purifiedNow: false, streakAfter: 0 };
+      const wasMastered = Boolean(prevRec.mastered);
+      const nextMistakes = recordReviewCorrect(cur.mistakes, vocabId);
+      const nextRec = nextMistakes[vocabId];
+      const nowMastered = Boolean(nextRec?.mastered);
+      const purifiedNow = !wasMastered && nowMastered;
+
+      let nextRpg = purifiedNow
+        ? applyMistPurified(cur.rpg, 1)
+        : applyQuestEvent(cur.rpg, 'mistake_review', 1);
+      nextRpg = recordStudyActivity(nextRpg, { reviews: 1 });
+      nextRpg = evaluateAutoMedals(nextRpg, cur.unlockedPets.length).rpg;
+
+      commitProgress({
+        ...cur,
+        mistakes: nextMistakes,
+        rpg: nextRpg,
+      });
+      return {
+        purifiedNow,
+        streakAfter: nextRec?.streakCorrect ?? 0,
+      };
+    },
+    [commitProgress]
+  );
+
+  const handleClaimPurificationMilestone = useCallback(
+    (milestoneId: string) => {
+      const cur = progressRef.current;
+      const masteredCount = Object.values(cur.mistakes).filter((m) => m.mastered).length;
+      const baseMp = cur.rpg.mistPurification ?? { purifiedTotal: 0, claimedMilestones: [] };
+      const syncedRpg =
+        baseMp.purifiedTotal < masteredCount
+          ? {
+              ...cur.rpg,
+              mistPurification: { ...baseMp, purifiedTotal: masteredCount },
+            }
+          : cur.rpg;
+      const res = claimPurificationMilestone(syncedRpg, cur.coins, milestoneId);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return { ok: true };
+    },
+    [commitProgress]
+  );
+
+  const handleCompleteStoryChapter = useCallback(
+    (chapterId: string, choiceId: string) => {
+      const cur = progressRef.current;
+      const res = completePartnerStoryChapter(cur.rpg, cur.coins, chapterId, choiceId);
+      if (!res.ok) {
+        return { ok: false, reason: res.reason, nicknameGranted: '', isFirstClear: false };
+      }
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return {
+        ok: true,
+        nicknameGranted: res.nicknameGranted,
+        isFirstClear: res.isFirstClear,
+      };
+    },
+    [commitProgress]
+  );
+
+  const handleOpenAffixAlchemy = useCallback(() => {
+    audioEngine.playPortal();
+    setScreen('AFFIX_ALCHEMY');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleCompleteAlchemyRun = useCallback(
+    (payload: {
+      won: boolean;
+      newlyForgedWords: string[];
+      wordsForgedCount: number;
+      draftedCardIds: string[];
+      earnedCoins: number;
+      earnedExp: number;
+      earnedBiscuits: number;
+      earnedStarRibbon: number;
+    }) => {
+      const cur = progressRef.current;
+      const res = applyAlchemyRunComplete(cur.rpg, cur.coins, payload);
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return {
+        leveledUp: res.leveledUp,
+        newLevel: res.newLevel,
+        newlyDiscoveredCount: res.newlyDiscoveredCount,
+        newlyUnlockedCards: res.newlyUnlockedCards,
+      };
+    },
+    [commitProgress]
+  );
+
+  const handleClaimAlchemyMilestone = useCallback(
+    (milestoneId: string) => {
+      const cur = progressRef.current;
+      const res = claimAlchemyMilestone(cur.rpg, cur.coins, milestoneId);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return { ok: true };
+    },
+    [commitProgress]
+  );
+
+  const handleUnlockCafeDish = useCallback(
+    (dishId: string) => {
+      const cur = progressRef.current;
+      const res = unlockCafeDish(cur.rpg, cur.coins, dishId);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: res.rpg,
+      });
+      return { ok: true };
+    },
+    [commitProgress]
+  );
+
+  const handleCompleteCafeShift = useCallback(
+    (payload: CafeShiftCompletePayload) => {
+      const cur = progressRef.current;
+      const res = applyCafeShiftComplete(cur.rpg, cur.coins, payload);
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return {
+        leveledUp: res.leveledUp,
+        newLevel: res.newLevel,
+        cafeLvBefore: res.cafeLvBefore,
+        cafeLvAfter: res.cafeLvAfter,
+      };
+    },
+    [commitProgress]
+  );
+
+  const handleShiftWeather = useCallback(
+    (targetWeatherId: WeatherId) => {
+      const cur = progressRef.current;
+      const res = shiftIslandWeather(cur.rpg, cur.coins, targetWeatherId);
+      if (!res.ok) return { ok: false, reason: res.reason, wasFree: false };
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: res.rpg,
+      });
+      return { ok: true, wasFree: res.wasFree };
+    },
+    [commitProgress]
+  );
+
+  const handleClaimWeatherWonder = useCallback(
+    (weatherId: WeatherId, quality: 'best' | 'good') => {
+      const cur = progressRef.current;
+      const res = claimWeatherWonder(cur.rpg, cur.coins, weatherId, quality);
+      if (!res.ok) {
+        return {
+          ok: false,
+          reason: res.reason,
+          earnedCoins: 0,
+          earnedBiscuits: 0,
+          matKey: res.matKey,
+          matCount: 0,
+        };
+      }
+      const medalEval = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: res.coins,
+        rpg: medalEval.rpg,
+      });
+      return {
+        ok: true,
+        earnedCoins: res.earnedCoins,
+        earnedBiscuits: res.earnedBiscuits,
+        matKey: res.matKey,
+        matCount: res.matCount,
+      };
+    },
+    [commitProgress]
+  );
 
   const handleBuyShopItem = (item: ShopItemDef) => {
     const cur = progressRef.current;
@@ -1161,7 +2072,7 @@ export default function App() {
     }
     if (item.kind === 'consumable' && item.consumableKey) {
       const k = item.consumableKey;
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins - item.price,
         rpg: {
@@ -1176,7 +2087,7 @@ export default function App() {
     }
     if (item.kind === 'equipment' && item.equipmentTemplateId) {
       const owned = createOwnedEquipment(item.equipmentTemplateId, 0);
-      setProgress({
+      commitProgress({
         ...cur,
         coins: cur.coins - item.price,
         rpg: {
@@ -1191,7 +2102,8 @@ export default function App() {
 
   const handleAcceptQuest = (questId: string) => {
     setProgress((p) => {
-      if (p.rpg.activeQuestIds.includes(questId) || p.rpg.completedQuestIds.includes(questId)) {
+      const q = MAIN_QUESTS.find((item) => item.id === questId);
+      if (!q || getQuestStatus(p.rpg, q) !== 'available') {
         return p;
       }
       return {
@@ -1238,7 +2150,7 @@ export default function App() {
     const expRes = grantExpToRpg(nextRpg, quest.rewardExp);
     const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
 
-    setProgress({
+    commitProgress({
       ...cur,
       coins: cur.coins + quest.rewardCoins,
       rpg: medalRes.rpg,
@@ -1270,7 +2182,7 @@ export default function App() {
     const expRes = grantExpToRpg(nextRpg, target.rewardExp);
     const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
 
-    setProgress({
+    commitProgress({
       ...cur,
       coins: cur.coins + target.rewardCoins,
       rpg: medalRes.rpg,
@@ -1279,17 +2191,23 @@ export default function App() {
   };
 
   const handleEquipMedal = (medalId: string | null) => {
-    setProgress((p) => ({
-      ...p,
-      rpg: {
-        ...p.rpg,
-        equippedMedalId: medalId,
-      },
-    }));
+    setProgress((p) => {
+      if (medalId !== null && !p.rpg.unlockedMedals.includes(medalId)) return p;
+      return {
+        ...p,
+        rpg: {
+          ...p.rpg,
+          equippedMedalId: medalId,
+        },
+      };
+    });
   };
 
   const handleSelectPet = (petId: string) => {
-    setProgress((p) => ({ ...p, activePetId: petId }));
+    setProgress((p) => {
+      if (!p.unlockedPets.includes(petId)) return p;
+      return { ...p, activePetId: petId };
+    });
   };
 
   const handleUnlockPet = (pet: CompanionPet) => {
@@ -1324,13 +2242,15 @@ export default function App() {
     }));
   };
 
-  const handleRemoveMistake = (vocabId: string) => {
+  const handleClearMasteredMistakes = useCallback(() => {
     setProgress((p) => {
-      const next = { ...p.mistakes };
-      delete next[vocabId];
+      const next: typeof p.mistakes = {};
+      for (const [id, rec] of Object.entries(p.mistakes)) {
+        if (!rec.mastered) next[id] = rec;
+      }
       return { ...p, mistakes: next };
     });
-  };
+  }, []);
 
   const handleRestoreProgress = (restored: PlayerProgress) => {
     setProgress({
@@ -1363,11 +2283,310 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
 
+  /* ── New 5-Direction Upgrade Handlers (AI Chat, Analytics, Plaza, Onboarding) ── */
+
+  const handleCompleteAiPartnerChat = useCallback(
+    (partnerId: PartnerId, score: number, isVoice = false) => {
+      const cur = progressRef.current;
+      const affinityGain = (score >= 88 ? 14 : score >= 75 ? 10 : 8) + (isVoice ? 4 : 0);
+      const coinGain = isVoice ? 22 : 15;
+      const expGain = isVoice ? 35 : 25;
+      const prevAffinity = cur.rpg.treehouse.partnerAffinity?.[partnerId] ?? 0;
+      let nextRpg = {
+        ...cur.rpg,
+        treehouse: {
+          ...cur.rpg.treehouse,
+          partnerAffinity: {
+            ...cur.rpg.treehouse.partnerAffinity,
+            [partnerId]: prevAffinity + affinityGain,
+          },
+        },
+      };
+      nextRpg = recordStudyActivity(nextRpg, { speaking: isVoice ? 2 : 1 });
+      nextRpg = grantExpToRpg(nextRpg, expGain).rpg;
+      nextRpg = evaluateAutoMedals(nextRpg, cur.unlockedPets.length).rpg;
+      commitProgress({
+        ...cur,
+        coins: cur.coins + coinGain,
+        rpg: nextRpg,
+      });
+    },
+    [commitProgress]
+  );
+
+  const handleOpenZhongkaoCamp = useCallback(() => {
+    audioEngine.playPortal();
+    setScreen('ZHONGKAO_CAMP');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleCompleteCloze = useCallback(
+    (payload: {
+      passageId: string;
+      scorePct: number;
+      correctCount: number;
+      totalBlanks: number;
+    }) => {
+      const cur = progressRef.current;
+      const prevZk = cur.rpg.zhongkao ?? {
+        clozeBestScores: {},
+        clozeCompletedCount: 0,
+        essaysGradedCount: 0,
+        bestEssayScore: 0,
+      };
+      const prevBest = prevZk.clozeBestScores[payload.passageId] ?? 0;
+      const isNewBest = payload.scorePct > prevBest;
+      const earnedCoins = Math.max(15, Math.round(payload.correctCount * 4.5 + (isNewBest ? 15 : 0)));
+      const earnedExp = Math.max(25, Math.round(payload.correctCount * 7 + (isNewBest ? 20 : 0)));
+
+      let nextRpg: PlayerProgress['rpg'] = {
+        ...cur.rpg,
+        zhongkao: {
+          ...prevZk,
+          clozeBestScores: {
+            ...prevZk.clozeBestScores,
+            [payload.passageId]: Math.max(prevBest, payload.scorePct),
+          },
+          clozeCompletedCount: prevZk.clozeCompletedCount + 1,
+        },
+      };
+      nextRpg = recordStudyActivity(nextRpg, { reading: 1, grammar: 1 });
+      nextRpg = grantExpToRpg(nextRpg, earnedExp).rpg;
+      nextRpg = evaluateAutoMedals(nextRpg, cur.unlockedPets.length).rpg;
+
+      commitProgress({
+        ...cur,
+        coins: cur.coins + earnedCoins,
+        rpg: nextRpg,
+      });
+      return { earnedCoins, earnedExp, isNewBest };
+    },
+    [commitProgress]
+  );
+
+  const handleCompleteEssayGrade = useCallback(
+    (payload: { topicTitle: string; totalScore: number }) => {
+      const cur = progressRef.current;
+      const prevZk = cur.rpg.zhongkao ?? {
+        clozeBestScores: {},
+        clozeCompletedCount: 0,
+        essaysGradedCount: 0,
+        bestEssayScore: 0,
+      };
+      const isNewBest = payload.totalScore > prevZk.bestEssayScore;
+      const earnedCoins = 25 + payload.totalScore * 2 + (isNewBest ? 15 : 0);
+      const earnedExp = 40 + payload.totalScore * 3 + (isNewBest ? 20 : 0);
+
+      let nextRpg: PlayerProgress['rpg'] = {
+        ...cur.rpg,
+        zhongkao: {
+          ...prevZk,
+          essaysGradedCount: prevZk.essaysGradedCount + 1,
+          bestEssayScore: Math.max(prevZk.bestEssayScore, payload.totalScore),
+          lastEssayTopic: payload.topicTitle.slice(0, 120),
+        },
+      };
+      nextRpg = recordStudyActivity(nextRpg, { reading: 1, grammar: 1 });
+      nextRpg = grantExpToRpg(nextRpg, earnedExp).rpg;
+      nextRpg = evaluateAutoMedals(nextRpg, cur.unlockedPets.length).rpg;
+
+      commitProgress({
+        ...cur,
+        coins: cur.coins + earnedCoins,
+        rpg: nextRpg,
+      });
+      return { earnedCoins, earnedExp, isNewBest };
+    },
+    [commitProgress]
+  );
+
+  const handleStoryCompleteBonus = useCallback(
+    (correctCount: number) => {
+      const cur = progressRef.current;
+      let nextRpg = recordStudyActivity(cur.rpg, {
+        reading: 1,
+        reviews: Math.max(1, correctCount),
+      });
+      nextRpg = grantExpToRpg(nextRpg, 40).rpg;
+      nextRpg = evaluateAutoMedals(nextRpg, cur.unlockedPets.length).rpg;
+      commitProgress({
+        ...cur,
+        coins: cur.coins + 30,
+        rpg: nextRpg,
+      });
+    },
+    [commitProgress]
+  );
+
+  const handleClaimCheckIn = useCallback(() => {
+    const cur = progressRef.current;
+    const res = claimDailyCheckIn(cur.rpg);
+    if (!res.alreadyCheckedIn) {
+      // claimDailyCheckIn already grants rewardExp internally; avoid double EXP
+      const medalRes = evaluateAutoMedals(res.rpg, cur.unlockedPets.length);
+      commitProgress({
+        ...cur,
+        coins: cur.coins + res.rewardCoins,
+        rpg: medalRes.rpg,
+      });
+      audioEngine.playVictory();
+    }
+    return {
+      alreadyCheckedIn: res.alreadyCheckedIn,
+      rewardCoins: res.rewardCoins,
+      rewardExp: res.rewardExp,
+      streakDays: res.streakDays,
+      grantedMakeupCard: res.grantedMakeupCard,
+    };
+  }, [commitProgress]);
+
+  const handleUseMakeupCard = useCallback(() => {
+    const cur = progressRef.current;
+    const res = useMakeupCardForYesterday(cur.rpg);
+    if (res.ok) {
+      commitProgress({
+        ...cur,
+        rpg: res.rpg,
+      });
+      audioEngine.playStar();
+    }
+    return { ok: res.ok, reason: res.reason, streakDays: res.streakDays };
+  }, [commitProgress]);
+
+  const handleStartDailyShieldFromRecords = useCallback((records: MistakeRecord[]) => {
+    const words: VocabEntry[] = records.map((r) => ({
+      id: r.vocabId,
+      word: r.word,
+      phonetic: r.phonetic,
+      pos: r.pos,
+      meaning: r.meaning,
+      exampleEn: r.exampleEn,
+      exampleZh: r.exampleZh,
+      unitId: r.unitId,
+      gradeId: r.gradeId,
+    }));
+    if (words.length === 0) {
+      setScreen('MISTAKE_BOOK');
+      return;
+    }
+    shieldReviewActiveRef.current = true;
+    setReviewWords(words);
+    setActiveUnitId('__review__');
+    setScreen('MAPLE_HUNT');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleStartDailyShield = useCallback(() => {
+    const due = getDueMistakeRecords(progressRef.current.mistakes);
+    if (due.length === 0) {
+      const pending = Object.values(progressRef.current.mistakes).filter((m) => !m.mastered);
+      if (pending.length === 0) {
+        setScreen('MISTAKE_BOOK');
+        return;
+      }
+      handleStartDailyShieldFromRecords(pending.slice(0, 8));
+      return;
+    }
+    handleStartDailyShieldFromRecords(due.slice(0, 8));
+  }, [handleStartDailyShieldFromRecords]);
+
+  const handleJumpWeakArea = useCallback(
+    (area: 'vocab' | 'grammar' | 'reading' | 'phonics' | 'speaking') => {
+      if (area === 'speaking') {
+        handleOpenTreehouse('ai_chat');
+        return;
+      }
+      if (area === 'vocab') {
+        setScreen('WORLD_MAP');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
+      const cur = progressRef.current;
+      const targetUnit =
+        area === 'grammar'
+          ? allUnits.find((u) => (u.grammarQuiz?.length ?? 0) > 0 && !cur.grammarCleared[u.id]) ??
+            allUnits.find((u) => (u.grammarQuiz?.length ?? 0) > 0)
+          : area === 'reading'
+          ? allUnits.find((u) => Boolean(u.reading) && !cur.readingCleared[u.id]) ??
+            allUnits.find((u) => Boolean(u.reading))
+          : allUnits.find((u) => (u.phonicsQuiz?.length ?? 0) > 0 && !cur.phonicsCleared[u.id]) ??
+            allUnits.find((u) => (u.phonicsQuiz?.length ?? 0) > 0);
+      if (!targetUnit) {
+        setScreen('WORLD_MAP');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
+      setActiveUnitId(targetUnit.id);
+      setLastMapContinentId(targetUnit.continentId);
+      if (area === 'grammar') setScreen('GRAMMAR_QUIZ');
+      else if (area === 'reading') setScreen('READING_QUEST');
+      else setScreen('PHONICS_QUIZ');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
+    [allUnits, handleOpenTreehouse]
+  );
+
+  const handleGrantVisitorCoinBonus = useCallback(
+    (bonusCoins: number, _reason: string): boolean => {
+      if (bonusCoins <= 0) return false;
+      const cur = progressRef.current;
+      const todayStr = getLocalDateString();
+      const baseLa = cur.rpg.learningAnalytics ?? {
+        checkInDates: [],
+        lastCheckInRewardDate: '',
+        streakDays: 0,
+        bestStreakDays: 0,
+        makeupCards: 1,
+        dailyShieldDate: '',
+        dailyShieldDone: false,
+        weeklyLog: {},
+        plazaLikesGivenDate: '',
+        plazaLikesGivenToday: 0,
+      };
+      const givenToday =
+        baseLa.plazaLikesGivenDate === todayStr ? baseLa.plazaLikesGivenToday : 0;
+      if (givenToday >= 5) return false; // Cap rewarded social bonuses at 5/day
+      commitProgress({
+        ...cur,
+        coins: cur.coins + bonusCoins,
+        rpg: {
+          ...cur.rpg,
+          learningAnalytics: {
+            ...baseLa,
+            plazaLikesGivenDate: todayStr,
+            plazaLikesGivenToday: givenToday + 1,
+          },
+        },
+      });
+      return true;
+    },
+    [commitProgress]
+  );
+
+  const handleDismissOnboarding = useCallback(() => {
+    setProgress((p) => ({
+      ...p,
+      rpg: {
+        ...p.rpg,
+        onboardingDone: true,
+      },
+    }));
+  }, []);
+
   const handlePrimaryCta = () => {
     audioEngine.playClick();
     if (screen === 'WORLD_MAP') {
-      const nextUnit = allUnits.find((u) => (progress.unitStars[u.id] ?? 0) === 0) ?? allUnits[0];
+      const unlockedUnits = allUnits.filter((u) => {
+        if (progress.freeExploreMode || u.source === 'github') return true;
+        return totalStars >= getContinentById(u.continentId).requiredStars;
+      });
+      const nextUnit =
+        unlockedUnits.find((u) => (progress.unitStars[u.id] ?? 0) === 0) ??
+        unlockedUnits.find((u) => (progress.unitStars[u.id] ?? 0) < 3) ??
+        unlockedUnits[0] ??
+        allUnits[0];
       if (nextUnit) {
+        shieldReviewActiveRef.current = false;
         setReviewWords([]);
         handleOpenUnit(nextUnit, 'MAPLE_HUNT');
       }
@@ -1381,6 +2600,16 @@ export default function App() {
     reviewWords.length > 0 &&
     activeUnitId === '__review__';
 
+  const activeWeatherId = useMemo(
+    () => getActiveWeatherId(progress.rpg),
+    [progress.rpg]
+  );
+
+  const navUnlocks = useMemo(
+    () => getFeatureUnlockState(progress.rpg.level, totalStars, progress.freeExploreMode),
+    [progress.rpg.level, totalStars, progress.freeExploreMode]
+  );
+
   const isInGameplay =
     screen === 'ISLAND_TOWN' ||
     screen === 'JUMP_QUEST' ||
@@ -1388,6 +2617,8 @@ export default function App() {
     screen === 'ARENA' ||
     screen === 'WORLD_BOSS' ||
     screen === 'PARTY_QUEST' ||
+    screen === 'STAR_TOWER' ||
+    screen === 'AFFIX_ALCHEMY' ||
     screen === 'SHIELD_BOSS';
 
   return (
@@ -1403,10 +2634,11 @@ export default function App() {
             语境浮岛
           </button>
 
-          <nav className="hidden items-center gap-6 text-sm font-medium text-[#586B60] md:flex">
+          <nav className="hidden items-center gap-5 text-sm font-medium text-[#586B60] md:flex">
             <button
               type="button"
               onClick={() => {
+                setStarterWarmupActive(false);
                 setReviewWords([]);
                 if (activeUnitId === '__review__') setActiveUnitId(allUnits[0]?.id ?? 'g7a-s1');
                 setScreen('WORLD_MAP');
@@ -1417,34 +2649,59 @@ export default function App() {
             >
               世界地图
             </button>
+            {navUnlocks.unlocked.island_plaza && (
+              <button
+                type="button"
+                onClick={handleOpenIslandPlaza}
+                className={`transition-colors hover:text-[#1D2E25] whitespace-nowrap shrink-0 ${
+                  screen === 'ISLAND_PLAZA' ? 'font-semibold text-[#1F8A5B]' : ''
+                }`}
+              >
+                浮岛广场
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => handleOpenCharacter('stats')}
-              className={`transition-colors hover:text-[#1D2E25] whitespace-nowrap shrink-0 tabular-nums ${
-                screen === 'CHARACTER_HUB' || screen === 'PET_HUB'
-                  ? 'font-semibold text-[#1F8A5B]'
-                  : ''
+              onClick={handleOpenLearningReport}
+              className={`transition-colors hover:text-[#1D2E25] whitespace-nowrap shrink-0 ${
+                screen === 'LEARNING_REPORT' ? 'font-semibold text-[#1F8A5B]' : ''
               }`}
             >
-              {jobAdvanceReady
-                ? '角色装备 (可转职)'
-                : unspentPointsCount > 0
-                ? `角色装备 (+${unspentPointsCount})`
-                : '角色装备'}
+              成长档案
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setReviewWords([]);
-                if (activeUnitId === '__review__') setActiveUnitId(allUnits[0]?.id ?? 'g7a-s1');
-                setScreen('QUEST_CENTER');
-              }}
-              className={`transition-colors hover:text-[#1D2E25] whitespace-nowrap shrink-0 tabular-nums ${
-                screen === 'QUEST_CENTER' ? 'font-semibold text-[#1F8A5B]' : ''
-              }`}
-            >
-              {claimableQuests > 0 ? `任务勋章 (${claimableQuests})` : '任务勋章'}
-            </button>
+            {navUnlocks.unlocked.character_hub && (
+              <button
+                type="button"
+                onClick={() => handleOpenCharacter('stats')}
+                className={`transition-colors hover:text-[#1D2E25] whitespace-nowrap shrink-0 tabular-nums ${
+                  screen === 'CHARACTER_HUB' || screen === 'PET_HUB'
+                    ? 'font-semibold text-[#1F8A5B]'
+                    : ''
+                }`}
+              >
+                {jobAdvanceReady
+                  ? '角色装备 (可转职)'
+                  : unspentPointsCount > 0
+                  ? `角色装备 (+${unspentPointsCount})`
+                  : '角色装备'}
+              </button>
+            )}
+            {navUnlocks.unlocked.quest_center && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStarterWarmupActive(false);
+                  setReviewWords([]);
+                  if (activeUnitId === '__review__') setActiveUnitId(allUnits[0]?.id ?? 'g7a-s1');
+                  setScreen('QUEST_CENTER');
+                }}
+                className={`transition-colors hover:text-[#1D2E25] whitespace-nowrap shrink-0 tabular-nums ${
+                  screen === 'QUEST_CENTER' ? 'font-semibold text-[#1F8A5B]' : ''
+                }`}
+              >
+                {claimableQuests > 0 ? `任务勋章 (${claimableQuests})` : '任务勋章'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setScreen('MISTAKE_BOOK')}
@@ -1452,18 +2709,33 @@ export default function App() {
                 screen === 'MISTAKE_BOOK' ? 'font-semibold text-[#1F8A5B]' : ''
               }`}
             >
-              {pendingMistakeCount > 0 ? `复习错题 (${pendingMistakeCount})` : '复习错题'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSyncOpen(true)}
-              className="transition-colors hover:text-[#1D2E25] whitespace-nowrap shrink-0"
-            >
-              教材同步
+              {pendingMistakeCount > 0 ? `错词本 (${pendingMistakeCount})` : '错词本'}
             </button>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                authUser
+                  ? 'border-[#BFE3CE] bg-[#EFF9F3] text-[#176844] hover:border-[#1F8A5B]'
+                  : 'border-[#D7E2D6] bg-white text-[#1D2E25] hover:border-[#1F8A5B] hover:text-[#1F8A5B]'
+              }`}
+              title={authUser ? `已登录：${cloudDisplayName}` : '登录 Google 账号以开启跨设备云端存档'}
+            >
+              {authUser ? (
+                <>
+                  <Cloud className="h-3.5 w-3.5 shrink-0 text-[#1F8A5B]" />
+                  <span className="max-w-[92px] truncate">{cloudDisplayName}</span>
+                </>
+              ) : (
+                <>
+                  <LogIn className="h-3.5 w-3.5 shrink-0" />
+                  <span>登录云档</span>
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={handlePrimaryCta}
@@ -1481,6 +2753,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              setStarterWarmupActive(false);
               setReviewWords([]);
               if (activeUnitId === '__review__') setActiveUnitId(allUnits[0]?.id ?? 'g7a-s1');
               setScreen('WORLD_MAP');
@@ -1489,37 +2762,37 @@ export default function App() {
           >
             地图
           </button>
+          {navUnlocks.unlocked.island_plaza && (
+            <button
+              type="button"
+              onClick={handleOpenIslandPlaza}
+              className={`rounded-md px-2 py-1 whitespace-nowrap ${screen === 'ISLAND_PLAZA' ? 'bg-[#EDF7E8] font-semibold text-[#1F8A5B]' : ''}`}
+            >
+              广场
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => handleOpenCharacter('stats')}
-            className={`rounded-md px-2 py-1 whitespace-nowrap ${screen === 'CHARACTER_HUB' ? 'bg-[#EDF7E8] font-semibold text-[#1F8A5B]' : ''}`}
+            onClick={handleOpenLearningReport}
+            className={`rounded-md px-2 py-1 whitespace-nowrap ${screen === 'LEARNING_REPORT' ? 'bg-[#EDF7E8] font-semibold text-[#1F8A5B]' : ''}`}
           >
-            角色
+            档案
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setReviewWords([]);
-              if (activeUnitId === '__review__') setActiveUnitId(allUnits[0]?.id ?? 'g7a-s1');
-              setScreen('QUEST_CENTER');
-            }}
-            className={`rounded-md px-2 py-1 whitespace-nowrap tabular-nums ${screen === 'QUEST_CENTER' ? 'bg-[#EDF7E8] font-semibold text-[#1F8A5B]' : ''}`}
-          >
-            {claimableQuests > 0 ? `任务(${claimableQuests})` : '任务'}
-          </button>
+          {navUnlocks.unlocked.character_hub && (
+            <button
+              type="button"
+              onClick={() => handleOpenCharacter('stats')}
+              className={`rounded-md px-2 py-1 whitespace-nowrap ${screen === 'CHARACTER_HUB' ? 'bg-[#EDF7E8] font-semibold text-[#1F8A5B]' : ''}`}
+            >
+              角色
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setScreen('MISTAKE_BOOK')}
             className={`rounded-md px-2 py-1 whitespace-nowrap tabular-nums ${screen === 'MISTAKE_BOOK' ? 'bg-[#EDF7E8] font-semibold text-[#1F8A5B]' : ''}`}
           >
-            {pendingMistakeCount > 0 ? `错题(${pendingMistakeCount})` : '错题'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSyncOpen(true)}
-            className="rounded-md px-2 py-1 whitespace-nowrap"
-          >
-            同步
+            {pendingMistakeCount > 0 ? `错词(${pendingMistakeCount})` : '错词本'}
           </button>
         </nav>
       )}
@@ -1538,7 +2811,7 @@ export default function App() {
                   把背单词变成一场<br />语境浮岛横版冒险
                 </h1>
                 <p className="mt-4 max-w-xl text-base leading-relaxed text-[#586B60]">
-                  在七大主题浮岛上二段跳、攀绳索、释放四大职业专属技能击破巡逻词怪：打怪爆装备与星力卷轴，四维加点养成转职，接取驻岛 NPC 委托并挑战三阶段世界 Boss。免登录、本地存档支持导出备份。
+                  在七大主题浮岛上二段跳、攀绳索、释放四大职业专属技能击破巡逻词怪：打怪爆装备与星力卷轴，经营树屋星光小铺、词缀魔法炼金与浮岛天象奇遇。支持 Google 一键登录云端存档，换设备也能无缝记住你的角色形象、装扮与全部进度。
                 </p>
 
                 <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -1564,10 +2837,24 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => setScreen('QUEST_CENTER')}
-                    className="rounded-xl border border-[#D7E2D6] bg-white px-5 py-3.5 text-sm font-semibold text-[#1D2E25] transition-colors hover:bg-[#F8FAF7] whitespace-nowrap shrink-0"
+                    onClick={() => setAccountOpen(true)}
+                    className={`flex items-center gap-1.5 rounded-xl border px-5 py-3.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      authUser
+                        ? 'border-[#BFE3CE] bg-[#EFF9F3] text-[#176844] hover:border-[#1F8A5B]'
+                        : 'border-[#D7E2D6] bg-white text-[#1D2E25] hover:bg-[#F8FAF7]'
+                    }`}
                   >
-                    NPC 委托与勋章
+                    {authUser ? (
+                      <>
+                        <Cloud className="h-4 w-4 text-[#1F8A5B]" />
+                        <span>云存档 · {cloudDisplayName}</span>
+                      </>
+                    ) : (
+                      <>
+                        <LogIn className="h-4 w-4 text-[#1F8A5B]" />
+                        <span>登录保存云端进度</span>
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -1601,12 +2888,25 @@ export default function App() {
                     )}
                     <span>交互音效：{progress.audioPrefs.sfxEnabled ? '开' : '关'}</span>
                   </button>
+                  <PWAInstallButton compact />
                 </div>
               </div>
 
               {/* Right Live Paper-Doll Adventurer Showcase */}
-              <div className="flex flex-col justify-between rounded-2xl border border-[#BCD9E2] bg-gradient-to-b from-[#CBE6EE] via-[#E5F2EC] to-[#EDF7E8] p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[#355148] tabular-nums">
+              <div className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[#BCD9E2] bg-gradient-to-b from-[#CBE6EE] via-[#E5F2EC] to-[#EDF7E8] p-6 shadow-xs">
+                <ScenicBackdropImage
+                  src={ILLUSTRATED_ASSETS.heroFloatingIslands}
+                  alt="阳光云海与七大浮岛全景手绘插画"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-92"
+                />
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.14) 36%, rgba(255, 255, 255, 0.22) 72%, rgba(243, 247, 242, 0.76) 100%)',
+                  }}
+                />
+                <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/85 px-3.5 py-2 text-xs font-medium text-[#355148] shadow-2xs backdrop-blur-xs tabular-nums">
                   <span className="font-bold text-[#1D2E25]">
                     Lv.{progress.rpg.level} {currentJob.name} · 战力 {derived.combatPower}
                   </span>
@@ -1622,18 +2922,22 @@ export default function App() {
                   </span>
                 </div>
 
-                <div className="my-4 flex items-end justify-center gap-4">
-                  <HeroPaperDoll rpg={progress.rpg} size={156} className="animate-float-slow" />
+                <div className="relative z-10 my-5 flex items-end justify-center gap-4">
+                  <HeroPaperDoll
+                    rpg={progress.rpg}
+                    size={162}
+                    className="animate-float-slow drop-shadow-md"
+                  />
                   <div className="pb-2 text-center">
-                    <PetAvatar pet={activePet} size={86} />
-                    <p className="mt-1 text-xs font-semibold text-[#355148]">
+                    <PetAvatar pet={activePet} size={86} stage={activePetStage} className="drop-shadow-sm" />
+                    <p className="mt-1 rounded-md bg-white/88 px-2 py-0.5 text-xs font-bold text-[#254036] shadow-2xs">
                       灵伴 · {activePet.name}
                     </p>
                   </div>
                 </div>
 
                 {/* Live stats & quick jump strip */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D7E2D6] bg-white/90 px-4 py-2.5 text-xs tabular-nums">
+                <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/80 bg-white/92 px-4 py-2.5 text-xs shadow-2xs backdrop-blur-xs tabular-nums">
                   <span className="font-medium text-[#4D5F53]">
                     {AVATAR_GENDER_META[progress.rpg.avatarGender ?? 'female'].label} ·{' '}
                     {getAvatarBaseStyleById(progress.rpg.avatarBaseStyle).name}
@@ -1679,18 +2983,18 @@ export default function App() {
               </div>
               <div>
                 <p className="font-display text-2xl font-extrabold text-[#1D2E25] tabular-nums">
-                  {CONTINENTS.length} 座岛屿世界 Boss
+                  树屋 AI 语音直聊
                 </p>
                 <p className="mt-1 text-sm text-[#586B60]">
-                  躲避红圈预警、击破英语弱点词核打满破防，赢取史诗传说首领装备。
+                  点击麦克风直接用英语和伙伴对话，实时听懂并点评发音与地道句型。
                 </p>
               </div>
               <div>
                 <p className="font-display text-2xl font-extrabold text-[#1D2E25] tabular-nums">
-                  {allUnits.length} 单元 · {allVocabPool.length} 词
+                  {allUnits.length} 单元 · 中考实战营
                 </p>
                 <p className="mt-1 text-sm text-[#586B60]">
-                  覆盖七上至九上 42 单元全课标内容，配套 NPC 委托与每日悬赏。
+                  覆盖七至九年级全课标 {allVocabPool.length} 词，配套 60 题中考完形与 AI 作文 15 分精批。
                 </p>
               </div>
             </section>
@@ -1742,6 +3046,8 @@ export default function App() {
             progress={progress}
             derived={derived}
             activePet={activePet}
+            activeWeatherId={activeWeatherId}
+            speechRate={progress.audioPrefs.speechRate}
             initialContinentId={lastMapContinentId}
             onToggleFreeExplore={() =>
               setProgress((p) => ({ ...p, freeExploreMode: !p.freeExploreMode }))
@@ -1757,7 +3063,17 @@ export default function App() {
             onStartWorldBoss={handleStartWorldBoss}
             onStartPartyQuest={handleStartPartyQuest}
             onOpenAtelier={() => handleOpenCharacter('atelier')}
-            onOpenTreehouse={handleOpenTreehouse}
+            onOpenTreehouse={() => handleOpenTreehouse('tea')}
+            onOpenTreehouseAiChat={() => handleOpenTreehouse('ai_chat')}
+            onOpenFashionShow={handleOpenFashionShow}
+            onOpenStarTower={handleOpenStarTower}
+            onOpenAffixAlchemy={handleOpenAffixAlchemy}
+            onOpenIslandPlaza={handleOpenIslandPlaza}
+            onOpenLearningReport={handleOpenLearningReport}
+            onOpenMistakeBook={() => setScreen('MISTAKE_BOOK')}
+            onOpenZhongkaoCamp={handleOpenZhongkaoCamp}
+            onShiftWeather={handleShiftWeather}
+            onClaimWeatherWonder={handleClaimWeatherWonder}
             onOpenCharacter={() => handleOpenCharacter('stats')}
             onOpenQuests={() => setScreen('QUEST_CENTER')}
           />
@@ -1772,7 +3088,7 @@ export default function App() {
             rpg={progress.rpg}
             derived={derived}
             coins={progress.coins}
-            paused={syncOpen || feedbackOpen}
+            paused={syncOpen || feedbackOpen || accountOpen}
             onEnterHunt={(unitId) => {
               const target = allUnits.find((u) => u.id === unitId) ?? activeTownUnits[0] ?? allUnits[0];
               if (target) {
@@ -1789,7 +3105,9 @@ export default function App() {
             onEnterJumpQuest={() => handleEnterJumpQuest(activeTownContinent)}
             onEnterWorldBoss={() => handleStartWorldBoss(activeTownContinent)}
             onEnterPartyQuest={handleStartPartyQuest}
-            onOpenTreehouse={handleOpenTreehouse}
+            onOpenTreehouse={() => handleOpenTreehouse('tea')}
+            onOpenFashionShow={handleOpenFashionShow}
+            onOpenStarTower={handleOpenStarTower}
             onOpenCharacterHub={(tab) => handleOpenCharacter(tab ?? 'stats')}
             onOpenQuestCenter={() => setScreen('QUEST_CENTER')}
             onAcceptQuest={handleAcceptQuest}
@@ -1819,7 +3137,9 @@ export default function App() {
             rpg={progress.rpg}
             coins={progress.coins}
             activePet={activePet}
+            activeWeatherId={activeWeatherId}
             speechRate={progress.audioPrefs.speechRate}
+            initialTab={treehouseInitialTab}
             onBack={() => setScreen('WORLD_MAP')}
             onCraftFurniture={handleCraftTreehouseFurniture}
             onCraftTheme={handleCraftTreehouseTheme}
@@ -1828,6 +3148,82 @@ export default function App() {
             onToggleBestiaryDisplay={handleToggleBestiaryDisplay}
             onCompleteTeaChat={handleCompleteTeaChat}
             onClaimAffinityMilestone={handleClaimAffinityMilestone}
+            onCompleteStoryChapter={handleCompleteStoryChapter}
+            onUnlockCafeDish={handleUnlockCafeDish}
+            onCompleteCafeShift={handleCompleteCafeShift}
+            onAiChatReward={handleCompleteAiPartnerChat}
+          />
+        )}
+
+        {screen === 'ISLAND_PLAZA' && (
+          <IslandPlazaView
+            authUser={authUser}
+            displayName={cloudDisplayName}
+            progress={progress}
+            activeWeatherId={activeWeatherId}
+            speechRate={progress.audioPrefs.speechRate}
+            onOpenAccount={() => setAccountOpen(true)}
+            onGrantVisitorCoinBonus={handleGrantVisitorCoinBonus}
+            onBack={() => setScreen('WORLD_MAP')}
+          />
+        )}
+
+        {screen === 'LEARNING_REPORT' && (
+          <LearningReportView
+            progress={progress}
+            allUnits={allUnits}
+            onClaimCheckIn={handleClaimCheckIn}
+            onUseMakeupCard={handleUseMakeupCard}
+            onStartDailyShield={handleStartDailyShield}
+            onJumpWeakArea={handleJumpWeakArea}
+            onBack={() => setScreen('WORLD_MAP')}
+          />
+        )}
+
+        {screen === 'ZHONGKAO_CAMP' && (
+          <ZhongkaoCampView
+            zhongkao={progress.rpg.zhongkao}
+            speechRate={progress.audioPrefs.speechRate}
+            onCompleteCloze={handleCompleteCloze}
+            onCompleteEssayGrade={handleCompleteEssayGrade}
+            onBack={() => setScreen('WORLD_MAP')}
+          />
+        )}
+
+        {screen === 'FASHION_SHOW' && (
+          <FashionShowView
+            progress={progress}
+            onSelectAvatarStyle={handleSelectAvatarStyle}
+            onChangeHairColor={handleChangeHairColor}
+            onEquipCosmetic={handleEquipCosmetic}
+            onChangeOutfitLookMode={handleChangeOutfitLookMode}
+            onOpenAtelier={() => handleOpenCharacter('atelier')}
+            onCompleteShow={handleCompleteFashionShow}
+            onBack={() => setScreen('WORLD_MAP')}
+          />
+        )}
+
+        {screen === 'STAR_TOWER' && (
+          <StarTowerView
+            progress={progress}
+            derived={derived}
+            activePet={activePet}
+            allUnits={allUnits}
+            onRecordMistake={handleRecordMistakeWithLabel}
+            onCompleteRun={handleCompleteStarTower}
+            onClaimMilestone={handleClaimTowerMilestone}
+            onBack={() => setScreen('WORLD_MAP')}
+          />
+        )}
+
+        {screen === 'AFFIX_ALCHEMY' && (
+          <AffixAlchemyView
+            progress={progress}
+            derived={derived}
+            activePet={activePet}
+            onCompleteRun={handleCompleteAlchemyRun}
+            onClaimMilestone={handleClaimAlchemyMilestone}
+            onBack={() => setScreen('WORLD_MAP')}
           />
         )}
 
@@ -1840,7 +3236,7 @@ export default function App() {
             rpg={progress.rpg}
             derived={derived}
             speechRate={progress.audioPrefs.speechRate}
-            paused={syncOpen || feedbackOpen}
+            paused={syncOpen || feedbackOpen || accountOpen}
             onWrong={handleWrongWord}
             onComplete={handleJumpQuestComplete}
             onExit={() => setScreen('ISLAND_TOWN')}
@@ -1881,29 +3277,46 @@ export default function App() {
 
         {screen === 'MAPLE_HUNT' && (
           <MapleHuntView
-            unitTitle={isReviewMode ? '错题横版狩猎' : activeUnit.title}
+            unitTitle={
+              isReviewMode
+                ? '错题横版狩猎'
+                : starterWarmupActive
+                ? `${activeUnit.title}（新手 3 词轻松热身）`
+                : activeUnit.title
+            }
             unitCode={
               isReviewMode
-                ? '错题本'
+                ? '错词本'
+                : starterWarmupActive
+                ? '第 1 关热身'
                 : activeWaves.length > 1
                 ? `${activeUnit.code} · ${activeWave?.label ?? '第 1 组'}`
                 : activeUnit.code
             }
             continent={activeContinent}
-            words={isReviewMode ? reviewWords : activeWave?.words ?? activeUnit.words}
+            words={
+              isReviewMode
+                ? reviewWords
+                : starterWarmupActive
+                ? (activeWave?.words ?? activeUnit.words).slice(0, 3)
+                : activeWave?.words ?? activeUnit.words
+            }
             allPool={allVocabPool}
             activePet={activePet}
             rpg={progress.rpg}
             derived={derived}
             speechRate={progress.audioPrefs.speechRate}
             mode={isReviewMode ? 'review' : 'maple_hunt'}
-            paused={syncOpen || feedbackOpen}
+            starterWarmup={starterWarmupActive && !isReviewMode}
+            paused={syncOpen || feedbackOpen || accountOpen}
             onUseConsumable={handleUseConsumable}
             onWrong={handleWrongWord}
             onReviewCorrect={isReviewMode ? handleReviewCorrect : undefined}
             onPronunciationResult={(res) => handlePronunciationResult(res, false)}
             onComplete={handleMapleHuntComplete}
             onExit={() => {
+              shieldReviewActiveRef.current = false;
+              setStarterWarmupActive(false);
               setReviewWords([]);
               if (isReviewMode) {
                 setActiveUnitId(allUnits[0]?.id ?? 'g7a-s1');
@@ -1925,7 +3338,7 @@ export default function App() {
             rpg={progress.rpg}
             derived={derived}
             speechRate={progress.audioPrefs.speechRate}
-            paused={syncOpen || feedbackOpen}
+            paused={syncOpen || feedbackOpen || accountOpen}
             onUseConsumable={handleUseConsumable}
             onWrong={handleWrongWord}
             onPronunciationResult={(res) => handlePronunciationResult(res, false)}
@@ -1952,6 +3365,8 @@ export default function App() {
             onBuyShopItem={handleBuyShopItem}
             onSelectPet={handleSelectPet}
             onUnlockPet={handleUnlockPet}
+            onFeedPet={handleFeedPet}
+            onEquipStarChart={handleEquipStarChart}
             onCraftCosmetic={handleCraftCosmetic}
             onEquipCosmetic={handleEquipCosmetic}
             onChangeHairColor={handleChangeHairColor}
@@ -1959,6 +3374,7 @@ export default function App() {
             onChangeOutfitLookMode={handleChangeOutfitLookMode}
             onToggleHideBattleHat={handleToggleHideBattleHat}
             onOpenPartyQuest={handleStartPartyQuest}
+            onOpenFashionShow={handleOpenFashionShow}
           />
         )}
 
@@ -1972,7 +3388,7 @@ export default function App() {
             onGoToMap={() => setScreen('WORLD_MAP')}
             onStartPartyQuest={handleStartPartyQuest}
             onOpenAtelier={() => handleOpenCharacter('atelier')}
-            onOpenTreehouse={handleOpenTreehouse}
+            onOpenTreehouse={() => handleOpenTreehouse('tea')}
           />
         )}
 
@@ -1992,7 +3408,7 @@ export default function App() {
             activePet={activePet}
             speechRate={progress.audioPrefs.speechRate}
             mode={isReviewMode ? 'review' : 'arena'}
-            paused={syncOpen || feedbackOpen}
+            paused={syncOpen || feedbackOpen || accountOpen}
             onWrong={handleWrongWord}
             onReviewCorrect={isReviewMode ? handleReviewCorrect : undefined}
             onComplete={handleArenaComplete}
@@ -2048,7 +3464,7 @@ export default function App() {
             allPool={allVocabPool}
             activePet={activePet}
             speechRate={progress.audioPrefs.speechRate}
-            paused={syncOpen || feedbackOpen}
+            paused={syncOpen || feedbackOpen || accountOpen}
             onWrong={handleWrongWord}
             onComplete={handleBossComplete}
             onExit={() => setScreen('WORLD_MAP')}
@@ -2059,6 +3475,7 @@ export default function App() {
           <TreasureWinView
             reward={reward}
             activePet={activePet}
+            petStage={getPetStageForXp(progress.rpg.petGrowth?.[activePet.id]?.xp ?? 0)}
             onBackToMap={() => {
               setReviewWords([]);
               if (reward.mode === 'review') {
@@ -2097,9 +3514,16 @@ export default function App() {
 
         {screen === 'PET_HUB' && (
           <PetHubView
-            progress={progress}
+            pets={COMPANION_PETS}
+            unlockedPets={progress.unlockedPets}
+            activePetId={progress.activePetId}
+            coins={progress.coins}
+            biscuits={progress.rpg.consumables.petBiscuit ?? 0}
+            petGrowth={progress.rpg.petGrowth ?? {}}
             onSelectPet={handleSelectPet}
             onUnlockPet={handleUnlockPet}
+            onFeedPet={handleFeedPet}
+            onBack={() => setScreen('WORLD_MAP')}
           />
         )}
 
@@ -2107,14 +3531,35 @@ export default function App() {
           <MistakeBookView
             mistakes={progress.mistakes}
             speechRate={progress.audioPrefs.speechRate}
-            onStartReview={(words) => {
+            mistPurification={progress.rpg.mistPurification}
+            dailyShieldDone={
+              progress.rpg.learningAnalytics?.dailyShieldDate === getLocalDateString() &&
+              Boolean(progress.rpg.learningAnalytics?.dailyShieldDone)
+            }
+            onStartReview={(records) => {
+              shieldReviewActiveRef.current = false;
+              const words: VocabEntry[] = records.map((r) => ({
+                id: r.vocabId,
+                word: r.word,
+                phonetic: r.phonetic,
+                pos: r.pos,
+                meaning: r.meaning,
+                exampleEn: r.exampleEn,
+                exampleZh: r.exampleZh,
+                unitId: r.unitId,
+                gradeId: r.gradeId,
+              }));
               if (words.length === 0) return;
               setReviewWords(words);
               setActiveUnitId('__review__');
               setScreen('MAPLE_HUNT');
             }}
-            onRemoveMistake={handleRemoveMistake}
-            onGoToMap={() => setScreen('WORLD_MAP')}
+            onStartDailyShield={handleStartDailyShieldFromRecords}
+            onStoryCompleteBonus={handleStoryCompleteBonus}
+            onPurifyCorrect={handlePurifyMistakeCorrect}
+            onClaimPurificationMilestone={handleClaimPurificationMilestone}
+            onClearMastered={handleClearMasteredMistakes}
+            onBack={() => setScreen('WORLD_MAP')}
           />
         )}
       </main>
@@ -2135,7 +3580,7 @@ export default function App() {
       {!isInGameplay && (
         <footer className="mt-10 border-t border-[#DCE5DA] py-6">
           <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 text-xs text-[#586B60] sm:px-6">
-            <span>语境浮岛 · 英语冒险（非官方同步练习 · 本地存档 · 免注册）</span>
+            <span>语境浮岛 · 英语冒险（支持 Google 云端存档与本地备份）</span>
             <div className="flex flex-wrap items-center gap-4">
               <button
                 type="button"
@@ -2153,6 +3598,14 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setAccountOpen(true)}
+                className="flex items-center gap-1 hover:text-[#1D2E25]"
+              >
+                <Cloud className="h-3.5 w-3.5" />
+                <span>{authUser ? `云存档（${cloudDisplayName}）` : '登录云存档'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setFeedbackOpen(true)}
                 className="flex items-center gap-1 hover:text-[#1D2E25]"
               >
@@ -2167,10 +3620,35 @@ export default function App() {
                 <Shield className="h-3.5 w-3.5" />
                 <span>教材来源与备份</span>
               </button>
+              <PWAInstallButton compact />
             </div>
           </div>
         </footer>
       )}
+
+      <NewPlayerGuideModal
+        open={
+          screen === 'WORLD_MAP' &&
+          !progress.rpg.onboardingDone &&
+          totalStars === 0 &&
+          progress.rpg.level <= 1
+        }
+        rpg={progress.rpg}
+        onSelectAvatarStyle={handleSelectAvatarStyle}
+        onChangeHairColor={handleChangeHairColor}
+        onStartFirstAdventure={() => {
+          handleDismissOnboarding();
+          const starter = allUnits[0];
+          if (starter) {
+            setReviewWords([]);
+            setStarterWarmupActive(true);
+            handleOpenUnit(starter, 'MAPLE_HUNT');
+          }
+        }}
+        onDismiss={handleDismissOnboarding}
+      />
+
+      <OfflineIndicator />
 
       <GitHubSyncModal
         open={syncOpen}
@@ -2184,6 +3662,26 @@ export default function App() {
       <FeedbackModal
         open={feedbackOpen}
         onClose={() => setFeedbackOpen(false)}
+      />
+
+      <AccountModal
+        open={accountOpen}
+        authReady={authReady}
+        user={authUser}
+        displayName={cloudDisplayName}
+        progress={progress}
+        syncStatus={cloudSyncStatus}
+        lastSyncedAtMs={lastSyncedAtMs}
+        errorMessage={cloudError}
+        conflict={cloudConflict}
+        onClose={() => setAccountOpen(false)}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOut={handleSignOutAccount}
+        onSaveDisplayName={handleSaveDisplayName}
+        onSyncNow={handleSyncCloudNow}
+        onPullFromCloud={handlePullFromCloud}
+        onResolveConflictUseCloud={handleResolveConflictUseCloud}
+        onResolveConflictUseLocal={handleResolveConflictUseLocal}
       />
     </div>
   );

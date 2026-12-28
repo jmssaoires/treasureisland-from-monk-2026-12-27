@@ -12,9 +12,11 @@ import {
   Home,
   Languages,
   Lock,
+  MessageCircle,
   Mic,
   Palette,
   Sparkles,
+  Store,
   Volume2,
 } from 'lucide-react';
 import type {
@@ -27,6 +29,7 @@ import type {
   TreehouseFurnitureId,
   TreehouseSlot,
   TreehouseThemeId,
+  WeatherId,
 } from '../types';
 import { BESTIARY_SPECIES, getMedalById } from '../data/rpgData';
 import { CRAFT_MATERIAL_META, PARTY_COMPANIONS } from '../data/partyAtelierData';
@@ -40,12 +43,24 @@ import {
   TREEHOUSE_SLOTS,
   TREEHOUSE_THEMES,
 } from '../data/treehouseData';
+import {
+  PARTNER_STORY_CHAPTERS,
+  type PartnerStoryChapterDef,
+} from '../data/depthSystemsData';
 import { computeTreehousePassives } from '../utils/rpgEngine';
 import { audioEngine, speakEnglish, stopSpeaking } from '../utils/audio';
 import { TreehouseScene } from './TreehouseScene';
+import {
+  TreehouseCafePanel,
+  type CafeShiftCompletePayload,
+  type CafeShiftCompleteSummary,
+} from './TreehouseCafePanel';
 import { VoiceChantModal } from './VoiceChantModal';
+import { FurnitureIcon, MaterialIcon, ScenicBackdropImage } from './GameItemIcon';
+import { TreehouseAiChatPanel } from './TreehouseAiChatPanel';
+import { ILLUSTRATED_ASSETS, PARTNER_PORTRAIT_URLS } from '../data/illustratedAssets';
 
-type TreehouseTab = 'tea' | 'decorate' | 'collection';
+export type TreehouseTab = 'tea' | 'ai_chat' | 'cafe' | 'story' | 'decorate' | 'collection';
 type TeaSessionPhase = 'dialogue' | 'speak_bonus' | 'summary';
 
 export interface TeaChatCompletePayload {
@@ -77,6 +92,7 @@ interface TreehouseViewProps {
   rpg: RpgState;
   coins: number;
   activePet: CompanionPet;
+  activeWeatherId: WeatherId;
   speechRate: number;
   onBack: () => void;
   onCraftFurniture: (furnitureId: TreehouseFurnitureId) => { ok: boolean; reason?: string };
@@ -88,6 +104,14 @@ interface TreehouseViewProps {
   onClaimAffinityMilestone: (
     rewardId: string
   ) => { ok: boolean; reason?: string; unlockedFurnitureName?: string };
+  onCompleteStoryChapter: (
+    chapterId: string,
+    choiceId: string
+  ) => { ok: boolean; reason?: string; nicknameGranted: string; isFirstClear: boolean };
+  onUnlockCafeDish: (dishId: string) => { ok: boolean; reason?: string };
+  onCompleteCafeShift: (payload: CafeShiftCompletePayload) => CafeShiftCompleteSummary;
+  onAiChatReward?: (partnerId: PartnerId, score: number, isVoice?: boolean) => void;
+  initialTab?: TreehouseTab;
 }
 
 const PARTNER_BONDS_DESC: Record<PartnerId, string> = {
@@ -123,6 +147,7 @@ export function TreehouseView({
   rpg,
   coins,
   activePet,
+  activeWeatherId,
   speechRate,
   onBack,
   onCraftFurniture,
@@ -132,11 +157,29 @@ export function TreehouseView({
   onToggleBestiaryDisplay,
   onCompleteTeaChat,
   onClaimAffinityMilestone,
+  onCompleteStoryChapter,
+  onUnlockCafeDish,
+  onCompleteCafeShift,
+  onAiChatReward,
+  initialTab,
 }: TreehouseViewProps) {
-  const [tab, setTab] = useState<TreehouseTab>('tea');
+  const [tab, setTab] = useState<TreehouseTab>(initialTab ?? 'tea');
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [selectedPartnerId, setSelectedPartnerId] = useState<PartnerId>('luna');
+  const [aiLiveSpeech, setAiLiveSpeech] = useState<{ text: string; mood: string } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<TreehouseSlot>('tea_table');
   const [photoMode, setPhotoMode] = useState(false);
+  const [activeStory, setActiveStory] = useState<PartnerStoryChapterDef | null>(null);
+  const [storyLineIdx, setStoryLineIdx] = useState(0);
+  const [storyChosenReply, setStoryChosenReply] = useState<{
+    en: string;
+    zh: string;
+    nickname: string;
+    isFirstClear: boolean;
+  } | null>(null);
+  const [openLetterId, setOpenLetterId] = useState<string | null>(null);
 
   // Live preview states for Furniture & Theme Workshop
   const [previewThemeId, setPreviewThemeId] = useState<TreehouseThemeId | null>(null);
@@ -214,9 +257,16 @@ export function TreehouseView({
         mood: '手账纪念',
       };
     }
+    if (tab === 'ai_chat' && aiLiveSpeech) {
+      return aiLiveSpeech;
+    }
     const idle = PARTNER_IDLE_GREETINGS[selectedPartnerId];
-    return { text: idle.en, mood: idle.mood };
-  }, [activeScenario, sessionPhase, turnIndex, chosenOption, selectedPartnerId]);
+    const nick = rpg.partnerStories?.customNicknames?.[selectedPartnerId];
+    return {
+      text: nick ? `Hi ${nick}! ${idle.en}` : idle.en,
+      mood: nick ? `专属称呼：${nick}` : idle.mood,
+    };
+  }, [activeScenario, sessionPhase, turnIndex, chosenOption, selectedPartnerId, rpg.partnerStories?.customNicknames, tab, aiLiveSpeech]);
 
   const startTeaScenario = (scenario: TeaChatScenario) => {
     audioEngine.playClick();
@@ -313,6 +363,7 @@ export function TreehouseView({
     audioEngine.playClick();
     stopSpeaking();
     sessionSettledRef.current = false;
+    setVoiceModalOpen(false);
     setActiveScenario(null);
     setSessionPhase('dialogue');
     setChosenOption(null);
@@ -402,39 +453,51 @@ export function TreehouseView({
             <ArrowLeft className="h-4 w-4" />
             <span>返回地图</span>
           </button>
-          <div>
-            <h1 className="font-display text-lg font-extrabold text-[#1D2E25] sm:text-xl">
-              浮岛树屋 · 暖茶小筑
-            </h1>
-            <p className="text-xs text-[#586B60] tabular-nums">
-              温馨度 <strong className="text-[#1F8A5B]">{passives.cozyScore}</strong> · 冒险经验{' '}
-              <strong className="text-[#1F8A5B]">+{passives.expPct}%</strong> · 枫币掉落{' '}
-              <strong className="text-[#D98218]">+{passives.coinPct}%</strong>
-              {passives.allStat > 0 && (
-                <>
-                  {' '}
-                  · 全属性 <strong className="text-[#6F4FA6]">+{passives.allStat}</strong>
-                </>
-              )}
-            </p>
+          <div className="flex items-center gap-3">
+            <div className="relative hidden h-11 w-16 shrink-0 overflow-hidden rounded-xl border border-[#D4DEC9] bg-[#E8F2E6] sm:block">
+              <ScenicBackdropImage
+                src={ILLUSTRATED_ASSETS.treehouseBackdrop}
+                alt="浮岛树屋温馨手绘插画"
+                className="h-full w-full object-cover"
+              />
+            </div>
+            <div>
+              <h1 className="font-display text-lg font-extrabold text-[#1D2E25] sm:text-xl">
+                浮岛树屋 · 暖茶小筑
+              </h1>
+              <p className="text-xs text-[#586B60] tabular-nums">
+                温馨度 <strong className="text-[#1F8A5B]">{passives.cozyScore}</strong> · 冒险经验{' '}
+                <strong className="text-[#1F8A5B]">+{passives.expPct}%</strong> · 枫币掉落{' '}
+                <strong className="text-[#D98218]">+{passives.coinPct}%</strong>
+                {passives.allStat > 0 && (
+                  <>
+                    {' '}
+                    · 全属性 <strong className="text-[#6F4FA6]">+{passives.allStat}</strong>
+                  </>
+                )}
+              </p>
+            </div>
           </div>
         </div>
 
         {/* Right Materials & Photo Mode Toggle */}
         <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-          <div className="flex items-center gap-3 rounded-xl border border-[#DDE6D8] bg-white px-3.5 py-2 text-[#4D5F53]">
+          <div className="flex items-center gap-3 rounded-xl border border-[#DDE6D8] bg-white px-3.5 py-1.5 text-[#4D5F53]">
             <span>
               枫币 <strong className="text-[#B86A12]">{coins}</strong>
             </span>
             <span className="text-[#D4DEC9]">|</span>
-            <span>
-              丝带 <strong className="text-[#C85A7C]">{mats.starRibbon}</strong>
+            <span className="inline-flex items-center gap-1">
+              <MaterialIcon materialKey="starRibbon" size={20} />
+              <strong className="text-[#C85A7C]">{mats.starRibbon}</strong>
             </span>
-            <span>
-              水晶 <strong className="text-[#3B6FB6]">{mats.melodyCrystal}</strong>
+            <span className="inline-flex items-center gap-1">
+              <MaterialIcon materialKey="melodyCrystal" size={20} />
+              <strong className="text-[#3B6FB6]">{mats.melodyCrystal}</strong>
             </span>
-            <span>
-              花露 <strong className="text-[#7B4FA6]">{mats.moonDew}</strong>
+            <span className="inline-flex items-center gap-1">
+              <MaterialIcon materialKey="moonDew" size={20} />
+              <strong className="text-[#7B4FA6]">{mats.moonDew}</strong>
             </span>
           </div>
           <button
@@ -461,12 +524,16 @@ export function TreehouseView({
           rpg={rpg}
           activePet={activePet}
           invitedPartnerId={selectedPartnerId}
+          weatherId={activeWeatherId}
           previewThemeId={previewThemeId}
           previewFurniture={previewFurniture}
           activeSlot={tab === 'decorate' ? selectedSlot : null}
           partnerSpeech={sceneSpeech.text}
           partnerMood={sceneSpeech.mood}
-          hideSpeechBubble={!activeScenario && (tab !== 'tea' || Boolean(previewThemeId || previewFurniture))}
+          hideSpeechBubble={
+            !activeScenario &&
+            ((tab !== 'tea' && tab !== 'ai_chat') || Boolean(previewThemeId || previewFurniture))
+          }
           photoMode={photoMode}
           onSelectSlot={handleSceneSelectSlot}
         />
@@ -515,6 +582,9 @@ export function TreehouseView({
           {(
             [
               { id: 'tea', label: '伙伴英语喝茶', icon: Coffee },
+              { id: 'ai_chat', label: 'AI 自由英语聊', icon: MessageCircle },
+              { id: 'cafe', label: '星光英语小铺', icon: Store },
+              { id: 'story', label: '伙伴剧情小剧场', icon: Heart },
               { id: 'decorate', label: '家具工坊与布置', icon: Palette },
               { id: 'collection', label: '手办展柜与英语手账', icon: BookOpen },
             ] as const
@@ -560,6 +630,9 @@ export function TreehouseView({
                 <span>
                   与 {selectedPartner.name} ({selectedPartner.enName}) 的下午茶 ·{' '}
                   {activeScenario.title}
+                  {rpg.partnerStories?.customNicknames?.[selectedPartnerId]
+                    ? ` · 亲昵称呼「${rpg.partnerStories.customNicknames[selectedPartnerId]}」`
+                    : ''}
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-[#586B60] tabular-nums">
@@ -861,6 +934,7 @@ export function TreehouseView({
               const pts = th.partnerAffinity?.[pId] ?? 0;
               const info = getPartnerAffinityInfo(pts);
               const active = selectedPartnerId === pId;
+              const customNick = rpg.partnerStories?.customNicknames?.[pId];
               const hasClaimable = PARTNER_AFFINITY_MILESTONES.some(
                 (m) =>
                   m.partnerId === pId &&
@@ -883,17 +957,28 @@ export function TreehouseView({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="inline-block h-2.5 w-2.5 rounded-full"
-                          style={{ backgroundColor: p.primaryColor }}
-                        />
-                        <span className="font-display text-sm font-extrabold text-[#1D2E25]">
-                          {p.name} · {p.enName}
-                        </span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={PARTNER_PORTRAIT_URLS[pId]}
+                        alt={`${p.name} 伙伴立绘`}
+                        referrerPolicy="no-referrer"
+                        className="h-12 w-12 shrink-0 rounded-xl border border-[#DCE5DA] object-cover shadow-2xs"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: p.primaryColor }}
+                          />
+                          <span className="truncate font-display text-sm font-extrabold text-[#1D2E25]">
+                            {p.name} · {p.enName}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-[#586B60]">
+                          {p.roleTitle}
+                          {customNick ? ` · 叫你「${customNick}」` : ''}
+                        </p>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[#586B60]">{p.roleTitle}</p>
                     </div>
                     <div className="text-right tabular-nums">
                       <span className="text-xs font-extrabold text-[#C85A7C]">
@@ -1076,6 +1161,26 @@ export function TreehouseView({
       )}
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* TAB 1.5: AI FREE ENGLISH CHAT WITH PARTNER                          */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {!activeScenario && tab === 'ai_chat' && (
+        <TreehouseAiChatPanel
+          selectedPartnerId={selectedPartnerId}
+          onSelectPartner={(id) => {
+            setSelectedPartnerId(id);
+            setAiLiveSpeech(null);
+          }}
+          activeWeatherId={activeWeatherId}
+          speechRate={speechRate}
+          customNickname={rpg.partnerStories?.customNicknames?.[selectedPartnerId]}
+          onPartnerReply={(enText, moodTag) =>
+            setAiLiveSpeech({ text: enText, mood: moodTag })
+          }
+          onAiChatReward={onAiChatReward}
+        />
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* TAB 2: FURNITURE & THEME WORKSHOP                                  */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {!activeScenario && tab === 'decorate' && (
@@ -1102,21 +1207,23 @@ export function TreehouseView({
                     }`}
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="inline-block h-3.5 w-3.5 rounded-full border border-black/10"
-                            style={{ backgroundColor: t.accentColor }}
-                          />
-                          <h3 className="font-display text-sm font-extrabold text-[#1D2E25]">
-                            {t.name}
-                          </h3>
-                        </div>
-                        <span className="text-[11px] font-bold text-[#1F8A5B] tabular-nums">
+                      <div
+                        className="mb-2.5 flex h-10 items-end justify-between overflow-hidden rounded-xl border border-black/8 px-2.5 pb-1.5"
+                        style={{
+                          background: `linear-gradient(180deg, ${t.skyTop} 0%, ${t.wallTop} 52%, ${t.floorColor} 100%)`,
+                        }}
+                      >
+                        <span
+                          className="rounded-md bg-white/88 px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+                          style={{ color: t.accentColor }}
+                        >
                           +{t.cozyBonus} 温馨
                         </span>
                       </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-[#586B60]">{t.desc}</p>
+                      <h3 className="font-display text-sm font-extrabold text-[#1D2E25]">
+                        {t.name}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[#586B60]">{t.desc}</p>
                       {!owned && (
                         <div className="mt-2 text-[11px] font-semibold text-[#7A5412] tabular-nums">
                           配方：{t.coinCost} 枫币
@@ -1224,28 +1331,27 @@ export function TreehouseView({
                 return (
                   <div
                     key={f.id}
-                    className={`flex flex-col justify-between rounded-2xl border p-4 ${
+                    className={`item-card-lift flex flex-col justify-between rounded-2xl border p-4 ${
                       placedHere
                         ? 'border-[#1F8A5B] bg-[#F4FAF6]'
-                        : 'border-[#DCE5DA] bg-white'
+                        : 'border-[#DCE5DA] bg-white hover:border-[#A8C9B5]'
                     }`}
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="inline-block h-3 w-3 rounded-full border border-black/10"
-                            style={{ backgroundColor: f.primaryColor }}
-                          />
-                          <h3 className="font-display text-sm font-extrabold text-[#1D2E25]">
-                            {f.name}
-                          </h3>
+                      <div className="flex items-start gap-3">
+                        <FurnitureIcon furniture={f} size={52} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="truncate font-display text-sm font-extrabold text-[#1D2E25]">
+                              {f.name}
+                            </h3>
+                            <span className="shrink-0 text-xs font-bold text-[#1F8A5B] tabular-nums">
+                              +{f.cozyPoints} 温馨
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-[#586B60]">{f.desc}</p>
                         </div>
-                        <span className="text-xs font-bold text-[#1F8A5B] tabular-nums">
-                          +{f.cozyPoints} 温馨
-                        </span>
                       </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-[#586B60]">{f.desc}</p>
 
                       {!owned && !giftPartner && (
                         <div className="mt-2.5 text-[11px] font-semibold text-[#7A5412] tabular-nums">
@@ -1490,6 +1596,375 @@ export function TreehouseView({
         </div>
       )}
 
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* TAB 4: PARTNER MINI-STORY THEATER & COLLECTIBLE LETTERS            */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {!activeScenario && tab === 'story' && (() => {
+        const ps = rpg.partnerStories ?? {
+          completedChapterIds: [],
+          customNicknames: {},
+          unlockedLetters: [],
+        };
+        const partner = PARTY_COMPANIONS.find((p) => p.id === selectedPartnerId) ?? PARTY_COMPANIONS[0];
+        const partnerLv = getPartnerAffinityInfo(th.partnerAffinity?.[selectedPartnerId] ?? 0).level;
+        const chapters = PARTNER_STORY_CHAPTERS.filter((c) => c.partnerId === selectedPartnerId);
+        const curNick = ps.customNicknames[selectedPartnerId];
+
+        return (
+          <div className="mt-5 space-y-5">
+            {/* Partner Selector Strip */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              {PARTY_COMPANIONS.map((p) => {
+                const lv = getPartnerAffinityInfo(th.partnerAffinity?.[p.id] ?? 0).level;
+                const nick = ps.customNicknames[p.id];
+                const doneCount = PARTNER_STORY_CHAPTERS.filter(
+                  (c) => c.partnerId === p.id && ps.completedChapterIds.includes(c.id)
+                ).length;
+                const active = p.id === selectedPartnerId;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      audioEngine.playClick();
+                      stopSpeaking();
+                      setSelectedPartnerId(p.id);
+                      setActiveStory(null);
+                      setStoryChosenReply(null);
+                    }}
+                    className={`rounded-2xl border-2 p-4 text-left transition ${
+                      active
+                        ? 'border-[#C85A7C] bg-[#FFF6F9]'
+                        : 'border-[#DCE5DA] bg-white hover:border-[#C9D8C7]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-extrabold">
+                      <span style={{ color: p.primaryColor }}>{p.name} · {p.enName}</span>
+                      <span className="text-[#586B60] tabular-nums">好感 Lv.{lv}</span>
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold text-[#586B60]">
+                      剧情进度 {doneCount}/3 章{nick ? ` · 叫你「${nick}」` : ''}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active Story Visual-Novel Reader */}
+            {activeStory ? (
+              <div className="rounded-3xl border-2 border-[#EBC0D0] bg-gradient-to-br from-[#FFF9FB] via-white to-[#FFF8EC] p-6 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F2E0E7] pb-3">
+                  <div>
+                    <div className="text-xs font-extrabold" style={{ color: partner.primaryColor }}>
+                      {partner.name}支线小剧场 · 第 {activeStory.chapterNum} 章
+                    </div>
+                    <h3 className="font-display text-lg font-extrabold text-[#1E3328]">
+                      {activeStory.title}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopSpeaking();
+                      setActiveStory(null);
+                      setStoryChosenReply(null);
+                    }}
+                    className="rounded-xl border border-[#DCE5DA] bg-white px-3 py-1.5 text-xs font-bold text-[#586B60] hover:bg-[#F5FAF4]"
+                  >
+                    返回章节列表
+                  </button>
+                </div>
+
+                {/* Story Lines */}
+                <div className="mt-4 space-y-2.5">
+                  {activeStory.lines.slice(0, storyLineIdx + 1).map((line, i) => (
+                    <div
+                      key={i}
+                      className={`rounded-2xl border p-3.5 ${
+                        line.speaker === 'narrator'
+                          ? 'border-[#ECE6DC] bg-[#FBF9F4] text-[#6B5F52]'
+                          : 'border-[#F0DCE4] bg-white text-[#1E3328]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold" style={{ color: line.speaker === 'narrator' ? '#8A7B68' : partner.primaryColor }}>
+                          {line.speaker === 'narrator' ? '旁白' : `${partner.name} (${partner.enName})`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => speakEnglish(line.en, speechRate)}
+                          className="flex items-center gap-1 text-[11px] font-bold text-[#1F8A5B] hover:underline"
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                          朗读
+                        </button>
+                      </div>
+                      <p className="mt-1 font-en text-sm font-bold leading-relaxed">{line.en}</p>
+                      <p className="mt-0.5 text-xs text-[#5B6E62]">{line.zh}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Next Line OR Branch Choice OR Ending Reply */}
+                {storyLineIdx < activeStory.lines.length - 1 ? (
+                  <div className="mt-4 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playClick();
+                        const nextIdx = storyLineIdx + 1;
+                        setStoryLineIdx(nextIdx);
+                        speakEnglish(activeStory.lines[nextIdx].en, speechRate);
+                      }}
+                      className="min-h-[42px] rounded-xl bg-[#C85A7C] px-5 text-xs font-extrabold text-white hover:bg-[#B04868]"
+                    >
+                      继续剧情 ({storyLineIdx + 1}/{activeStory.lines.length}) →
+                    </button>
+                  </div>
+                ) : !storyChosenReply ? (
+                  <div className="mt-5 rounded-2xl border border-[#F0D5DF] bg-[#FFF5F8] p-4">
+                    <div className="mb-2.5 text-xs font-extrabold text-[#A83C5E]">
+                      做出你的回应（将解锁专属称呼与伙伴手写信）：
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {activeStory.choices.map((ch) => (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => {
+                            const res = onCompleteStoryChapter(activeStory.id, ch.id);
+                            if (res.ok) {
+                              audioEngine.playVictory();
+                              speakEnglish(ch.partnerReplyEn, speechRate);
+                              setStoryChosenReply({
+                                en: ch.partnerReplyEn,
+                                zh: ch.partnerReplyZh,
+                                nickname: res.nicknameGranted,
+                                isFirstClear: res.isFirstClear,
+                              });
+                              showNotice(
+                                res.isFirstClear
+                                  ? `完成剧情「${activeStory.title}」！获得专属称呼「${res.nicknameGranted}」、手写信与丰厚奖励！`
+                                  : `已将 ${partner.name} 对你的专属称呼更新为「${res.nicknameGranted}」！`,
+                                'ok'
+                              );
+                            }
+                          }}
+                          className="rounded-xl border-2 border-[#EBC6D4] bg-white p-3.5 text-left transition hover:border-[#C85A7C] hover:bg-[#FFF9FB]"
+                        >
+                          <div className="font-en text-xs font-extrabold text-[#1E3328]">
+                            “{ch.labelEn}”
+                          </div>
+                          <div className="mt-0.5 text-xs text-[#5E6E64]">{ch.labelZh}</div>
+                          <div className="mt-1.5 text-[11px] font-bold text-[#C85A7C]">
+                            解锁称呼：「{ch.nicknameGranted}」
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-5 space-y-3 rounded-2xl border border-[#C6E5D0] bg-[#F2FBF5] p-4">
+                    <div className="text-xs font-extrabold text-[#176442]">
+                      {partner.name} 开心地回应了你 · 专属称呼「{storyChosenReply.nickname}」已生效！
+                    </div>
+                    <p className="font-en text-sm font-bold text-[#1E3328]">
+                      “{storyChosenReply.en}”
+                    </p>
+                    <p className="text-xs text-[#4C6255]">{storyChosenReply.zh}</p>
+                    {storyChosenReply.isFirstClear && (
+                      <div className="text-xs font-extrabold text-[#9A5B13] tabular-nums">
+                        首通奖励：+{activeStory.rewardCoins} 枫币 · +{activeStory.rewardExp} EXP · +{activeStory.rewardBiscuits} 宠物饼干 · +{activeStory.rewardStarRibbon} 星光丝带
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenLetterId(activeStory.id);
+                          setActiveStory(null);
+                          setStoryChosenReply(null);
+                        }}
+                        className="min-h-[38px] rounded-xl bg-[#1F8A5B] px-4 text-xs font-extrabold text-white hover:bg-[#176F48]"
+                      >
+                        拆开「{activeStory.letterTitle}」
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopSpeaking();
+                          setActiveStory(null);
+                          setStoryChosenReply(null);
+                        }}
+                        className="min-h-[38px] rounded-xl border border-[#C6DFD2] bg-white px-4 text-xs font-bold text-[#2F4538]"
+                      >
+                        返回小剧场
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Chapter List */
+              <div className="rounded-2xl border border-[#DCE5DA] bg-white p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-extrabold text-[#1E3328]">
+                      {partner.name}的浮岛支线小剧场
+                    </h2>
+                    <p className="text-xs text-[#586B60]">
+                      当前好感 Lv.{partnerLv}{curNick ? ` · ${partner.name}现在亲切地叫你「${curNick}」` : ' · 完成第一章即可定制伙伴对你的专属称呼！'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-3">
+                  {chapters.map((ch) => {
+                    const unlocked = partnerLv >= ch.reqAffinityLevel;
+                    const done = ps.completedChapterIds.includes(ch.id);
+                    return (
+                      <div
+                        key={ch.id}
+                        className={`flex flex-col justify-between rounded-2xl border p-4 ${
+                          done
+                            ? 'border-[#C6E5D0] bg-[#F4FBF6]'
+                            : unlocked
+                            ? 'border-[#EBD0DB] bg-[#FFF9FB]'
+                            : 'border-[#E6ECE4] bg-[#F9FAF8]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between text-[11px] font-extrabold">
+                            <span style={{ color: partner.primaryColor }}>第 {ch.chapterNum} 章</span>
+                            <span className="text-[#667B6E]">
+                              {done ? '✓ 已通关' : unlocked ? '可立即体验' : `需好感 Lv.${ch.reqAffinityLevel}`}
+                            </span>
+                          </div>
+                          <h3 className="mt-1 font-display text-sm font-extrabold text-[#1E3328]">
+                            {ch.title}
+                          </h3>
+                          <p className="mt-1 text-xs leading-relaxed text-[#5D7366]">{ch.subtitle}</p>
+                          <p className="mt-2 text-[11px] font-semibold text-[#9A5B13] tabular-nums">
+                            首通礼：{ch.rewardCoins} 枫币 · {ch.rewardBiscuits} 宠物饼干 · 专属手写信
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!unlocked}
+                          onClick={() => {
+                            audioEngine.playClick();
+                            setActiveStory(ch);
+                            setStoryLineIdx(0);
+                            setStoryChosenReply(null);
+                            speakEnglish(ch.lines[0].en, speechRate);
+                          }}
+                          className={`mt-3 min-h-[38px] w-full rounded-xl text-xs font-extrabold transition ${
+                            unlocked
+                              ? 'bg-[#C85A7C] text-white hover:bg-[#B04868]'
+                              : 'cursor-not-allowed bg-[#EAEFE8] text-[#8E9E93]'
+                          }`}
+                        >
+                          {unlocked ? (done ? '重温剧情 / 更换称呼' : '开始阅读剧情') : `与${partner.name}喝茶升至 Lv.${ch.reqAffinityLevel}`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Collectible Partner Letters Box */}
+            <div className="rounded-2xl border border-[#E5DEC9] bg-[#FFFCF5] p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <h3 className="font-display text-base font-extrabold text-[#3B2E1E]">
+                    伙伴专属手写信收藏匣
+                  </h3>
+                  <p className="text-xs text-[#736451]">
+                    已收藏 {ps.unlockedLetters.length} / {PARTNER_STORY_CHAPTERS.length} 封伙伴亲笔英文手写信
+                  </p>
+                </div>
+                <Sparkles className="h-4 w-4 text-[#C48216]" />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {PARTNER_STORY_CHAPTERS.map((ch) => {
+                  const hasLetter = ps.unlockedLetters.includes(ch.id);
+                  const letterPartner = PARTY_COMPANIONS.find((p) => p.id === ch.partnerId);
+                  const expanded = openLetterId === ch.id;
+                  return (
+                    <div
+                      key={ch.id}
+                      className={`rounded-2xl border p-3.5 transition ${
+                        hasLetter
+                          ? 'border-[#E6D4AC] bg-white shadow-2xs'
+                          : 'border-[#ECE7DC] bg-[#F8F6F0]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span style={{ color: letterPartner?.primaryColor ?? '#586B60' }}>
+                          {letterPartner?.name} · 第{ch.chapterNum}章纪念信
+                        </span>
+                        {hasLetter && (
+                          <button
+                            type="button"
+                            onClick={() => speakEnglish(ch.letterBodyEn, speechRate)}
+                            className="flex items-center gap-0.5 text-[#1F8A5B] hover:underline"
+                          >
+                            <Volume2 className="h-3.5 w-3.5" />
+                            听读
+                          </button>
+                        )}
+                      </div>
+                      <div className="mt-1 font-display text-sm font-extrabold text-[#2D2216]">
+                        {ch.letterTitle}
+                      </div>
+                      {hasLetter ? (
+                        <>
+                          <p className={`mt-1.5 font-en text-xs leading-relaxed text-[#3A3127] ${expanded ? '' : 'line-clamp-2'}`}>
+                            {ch.letterBodyEn}
+                          </p>
+                          <p className={`mt-1 text-[11px] leading-relaxed text-[#6E6050] ${expanded ? '' : 'line-clamp-2'}`}>
+                            {ch.letterBodyZh}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setOpenLetterId(expanded ? null : ch.id)}
+                            className="mt-2 text-[11px] font-bold text-[#9A5B13] hover:underline"
+                          >
+                            {expanded ? '收起信纸' : '展开全文'}
+                          </button>
+                        </>
+                      ) : (
+                        <p className="mt-2 flex items-center gap-1 text-xs text-[#8A7E6D]">
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>完成剧情「{ch.title}」拆封此信</span>
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* TAB 2: TREEHOUSE ENGLISH CAFÉ MANAGEMENT                           */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {!activeScenario && tab === 'cafe' && (
+        <TreehouseCafePanel
+          rpg={rpg}
+          coins={coins}
+          activeWeatherId={activeWeatherId}
+          speechRate={speechRate}
+          onUnlockDish={onUnlockCafeDish}
+          onCompleteShift={onCompleteCafeShift}
+          onShowNotice={showNotice}
+        />
+      )}
+
       {/* ── Optional AI Voice Speaking Bonus Modal ────────────────────────── */}
       {activeScenario && (
         <VoiceChantModal
@@ -1503,6 +1978,10 @@ export function TreehouseView({
           onApplyResult={(evalRes) => {
             setVoiceModalOpen(false);
             if (evalRes.grade === 'C') {
+              showNotice(
+                '本次发音暂未达 B 级，可以听示范音再读一次，或点击「跳过开麦」直接结算茶会。',
+                'warn'
+              );
               return;
             }
             finishTeaSession(evalRes);

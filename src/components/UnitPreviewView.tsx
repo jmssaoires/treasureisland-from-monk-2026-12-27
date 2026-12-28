@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -71,6 +71,12 @@ export function UnitPreviewView({
     mode: 'word' | 'sentence';
   } | null>(null);
   const [speakToast, setSpeakToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedWaveIdx(0);
+    setVoiceTarget(null);
+    setSpeakToast(null);
+  }, [unit.id]);
 
   const safeWaveIdx = Math.min(selectedWaveIdx, Math.max(0, waves.length - 1));
   const grammarDone = Boolean(progress.grammarCleared[unit.id]);
@@ -634,11 +640,18 @@ export function UnitPreviewView({
             </div>
             <button
               type="button"
+              disabled={isLocked}
               onClick={onStartReading}
-              className="flex items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#176F48]"
+              className="flex items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#176F48] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <BookOpen className="h-4 w-4" />
-              <span>{readingDone ? '再次挑战阅读' : '开始阅读闯关'}</span>
+              <span>
+                {isLocked
+                  ? `还需 ${starsNeeded} 星解锁`
+                  : readingDone
+                  ? '再次挑战阅读'
+                  : '开始阅读闯关'}
+              </span>
             </button>
           </div>
         </div>
@@ -707,11 +720,18 @@ export function UnitPreviewView({
               </div>
               <button
                 type="button"
+                disabled={isLocked}
                 onClick={onStartGrammar}
-                className="flex items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#176F48]"
+                className="flex items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#176F48] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Sparkles className="h-4 w-4" />
-                <span>{grammarDone ? '再次挑战语法' : '开始语法闯关'}</span>
+                <span>
+                  {isLocked
+                    ? `还需 ${starsNeeded} 星解锁`
+                    : grammarDone
+                    ? '再次挑战语法'
+                    : '开始语法闯关'}
+                </span>
               </button>
             </div>
           )}
@@ -770,11 +790,18 @@ export function UnitPreviewView({
               </div>
               <button
                 type="button"
+                disabled={isLocked}
                 onClick={onStartPhonics}
-                className="flex items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#176F48]"
+                className="flex items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#176F48] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Ear className="h-4 w-4" />
-                <span>{phonicsDone ? '再次挑战听音' : '开始听音闯关'}</span>
+                <span>
+                  {isLocked
+                    ? `还需 ${starsNeeded} 星解锁`
+                    : phonicsDone
+                    ? '再次挑战听音'
+                    : '开始听音闯关'}
+                </span>
               </button>
             </div>
           )}

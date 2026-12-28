@@ -38,6 +38,12 @@ import {
 import { getEquipmentTemplate, RARITY_META } from '../data/rpgData';
 import { audioEngine, speakEnglish } from '../utils/audio';
 import { HeroPaperDoll, type HeroPreviewOverride } from './HeroPaperDoll';
+import {
+  EquipmentIcon,
+  MaterialIcon,
+  SCENIC_ART,
+  ScenicBackdropImage,
+} from './GameItemIcon';
 
 export type AtelierPreviewMap = Partial<Record<CosmeticSlot, CosmeticVisualId | null>>;
 
@@ -64,6 +70,7 @@ interface StarlightAtelierPanelProps {
   onEquipCosmetic: (slot: CosmeticSlot, cosmeticId: CosmeticVisualId | null) => void;
   onChangeHairColor: (hex: string) => void;
   onOpenPartyQuest: () => void;
+  onOpenFashionShow?: () => void;
 }
 
 const SLOT_LABELS: Record<CosmeticSlot, string> = {
@@ -96,77 +103,101 @@ function pickTwoForgeChallenges(): WordForgeChallenge[] {
 }
 
 function CosmeticThumb({ item }: { item: CosmeticDef }) {
+  const frameColors: Record<CosmeticDef['rarity'], { top: string; bot: string; stroke: string }> = {
+    common: { top: '#FCFDFB', bot: '#EEF4EC', stroke: '#C6D4C4' },
+    rare: { top: '#F4F8FF', bot: '#DCE9FC', stroke: '#6A98D9' },
+    epic: { top: '#FAF5FF', bot: '#EAE0FA', stroke: '#9B6FD1' },
+    legendary: { top: '#FFFDF2', bot: '#FCE8B6', stroke: '#D9931E' },
+  };
+  const fc = frameColors[item.rarity];
   return (
-    <svg width="48" height="48" viewBox="0 0 48 48" className="shrink-0">
+    <svg width="54" height="54" viewBox="0 0 48 48" className="shrink-0" aria-hidden="true">
       <rect
-        x="2"
-        y="2"
-        width="44"
-        height="44"
-        rx="12"
-        fill="#FAFDF9"
-        stroke="#DCE5DA"
-        strokeWidth="1.5"
+        x="1.5"
+        y="1.5"
+        width="45"
+        height="45"
+        rx="12.5"
+        fill={fc.bot}
+        stroke={fc.stroke}
+        strokeWidth="1.8"
       />
+      <rect x="3.5" y="3.5" width="41" height="41" rx="10.5" fill={fc.top} opacity="0.72" />
+      <path d="M9 6 H39 Q42 6 42 9 V14 Q24 19 6 14 V9 Q6 6 9 6 Z" fill="#FFFFFF" opacity="0.45" />
       {item.id === 'cos_ribbon_bow' && (
         <g>
-          <path d="M24 24 C16 14, 9 18, 12 27 C15 32, 20 29, 24 25 Z" fill={item.primaryColor} />
-          <path d="M24 24 C32 14, 39 18, 36 27 C33 32, 28 29, 24 25 Z" fill={item.primaryColor} />
-          <circle cx="24" cy="24" r="4.2" fill={item.accentColor} stroke={item.primaryColor} strokeWidth="1.5" />
+          <path d="M21 26 L15 36 L20 34 L23 27 Z" fill={item.primaryColor} opacity="0.88" />
+          <path d="M27 26 L33 36 L28 34 L25 27 Z" fill={item.primaryColor} opacity="0.88" />
+          <path d="M24 23 C15 12, 7 17, 11 26 C14 31, 20 28, 24 24 Z" fill={item.primaryColor} stroke="#9E3C5C" strokeWidth="1.1" />
+          <path d="M24 23 C33 12, 41 17, 37 26 C34 31, 28 28, 24 24 Z" fill={item.primaryColor} stroke="#9E3C5C" strokeWidth="1.1" />
+          <circle cx="24" cy="23.5" r="4.3" fill={item.accentColor} stroke={item.primaryColor} strokeWidth="1.4" />
+          <circle cx="22.8" cy="22.2" r="1.2" fill="#FFFFFF" opacity="0.85" />
         </g>
       )}
       {item.id === 'cos_cat_ears' && (
         <g>
-          <polygon points="12,30 15,13 23,24" fill={item.primaryColor} />
-          <polygon points="15,27 16.5,17 21,24" fill="#F29BB0" />
-          <polygon points="36,30 33,13 25,24" fill={item.primaryColor} />
-          <polygon points="33,27 31.5,17 27,24" fill="#F29BB0" />
-          <circle cx="24" cy="31" r="3.5" fill={item.accentColor} />
+          <path d="M12 29 Q24 19 36 29" fill="none" stroke={item.primaryColor} strokeWidth="3" strokeLinecap="round" />
+          <polygon points="11,29 14.5,11 23,23" fill={item.primaryColor} stroke="#36244A" strokeWidth="1.2" strokeLinejoin="round" />
+          <polygon points="14.5,26 16.2,16 20.8,23" fill="#F5A3B8" />
+          <polygon points="37,29 33.5,11 25,23" fill={item.primaryColor} stroke="#36244A" strokeWidth="1.2" strokeLinejoin="round" />
+          <polygon points="33.5,26 31.8,16 27.2,23" fill="#F5A3B8" />
+          <circle cx="24" cy="31" r="4" fill={item.accentColor} stroke="#9C6A14" strokeWidth="1.1" />
+          <circle cx="22.8" cy="29.8" r="1.2" fill="#FFFFFF" opacity="0.85" />
         </g>
       )}
       {item.id === 'cos_flower_crown' && (
         <g>
-          <path d="M10 28 Q24 16 38 28" fill="none" stroke={item.accentColor} strokeWidth="3.5" strokeLinecap="round" />
-          <circle cx="16" cy="24" r="4.2" fill={item.primaryColor} />
-          <circle cx="24" cy="20" r="4.8" fill="#FFFDF8" stroke="#F4C542" strokeWidth="1.4" />
-          <circle cx="32" cy="24" r="4.2" fill={item.primaryColor} />
+          <path d="M9 28 Q24 15 39 28" fill="none" stroke={item.accentColor} strokeWidth="3.6" strokeLinecap="round" />
+          <circle cx="15" cy="24" r="4.5" fill={item.primaryColor} stroke="#B85674" strokeWidth="1" />
+          <circle cx="15" cy="24" r="1.6" fill="#FFE680" />
+          <circle cx="24" cy="19.5" r="5.2" fill="#FFFDF8" stroke="#EAB838" strokeWidth="1.3" />
+          <circle cx="24" cy="19.5" r="2" fill="#F4C542" />
+          <circle cx="33" cy="24" r="4.5" fill={item.primaryColor} stroke="#B85674" strokeWidth="1" />
+          <circle cx="33" cy="24" r="1.6" fill="#FFE680" />
         </g>
       )}
       {item.id === 'cos_butterfly_wings' && (
         <g>
-          <path d="M24 24 C14 10, 7 15, 11 25 C14 31, 20 30, 24 26 Z" fill={item.primaryColor} opacity="0.88" />
-          <path d="M24 24 C34 10, 41 15, 37 25 C34 31, 28 30, 24 26 Z" fill={item.primaryColor} opacity="0.88" />
-          <circle cx="16" cy="21" r="2.2" fill={item.accentColor} />
-          <circle cx="32" cy="21" r="2.2" fill={item.accentColor} />
+          <path d="M24 24 C13 9, 6 15, 10 25 C13 31, 19 30, 24 26 Z" fill={item.primaryColor} stroke="#6E3F9C" strokeWidth="1.1" opacity="0.92" />
+          <path d="M24 24 C35 9, 42 15, 38 25 C35 31, 29 30, 24 26 Z" fill={item.primaryColor} stroke="#6E3F9C" strokeWidth="1.1" opacity="0.92" />
+          <path d="M24 26 C16 28, 12 34, 16 37 C20 38, 23 33, 24 28 Z" fill={item.accentColor} opacity="0.88" />
+          <path d="M24 26 C32 28, 36 34, 32 37 C28 38, 25 33, 24 28 Z" fill={item.accentColor} opacity="0.88" />
+          <circle cx="15.5" cy="20.5" r="2.2" fill="#FFFFFF" opacity="0.85" />
+          <circle cx="32.5" cy="20.5" r="2.2" fill="#FFFFFF" opacity="0.85" />
         </g>
       )}
       {item.id === 'cos_angel_wings' && (
         <g>
-          <path d="M24 28 C14 16, 8 15, 9 25 C10 31, 17 34, 24 31 Z" fill="#FFFDF8" stroke={item.accentColor} strokeWidth="1.8" />
-          <path d="M24 28 C34 16, 40 15, 39 25 C38 31, 31 34, 24 31 Z" fill="#FFFDF8" stroke={item.accentColor} strokeWidth="1.8" />
+          <path d="M24 28 C14 14, 7 14, 8.5 24.5 C9.5 31, 17 34, 24 31 Z" fill="#FFFFFF" stroke={item.accentColor} strokeWidth="1.7" />
+          <path d="M24 28 C34 14, 41 14, 39.5 24.5 C38.5 31, 31 34, 24 31 Z" fill="#FFFFFF" stroke={item.accentColor} strokeWidth="1.7" />
+          <path d="M13 21 Q17 24 21 26" fill="none" stroke={item.accentColor} strokeWidth="1.2" opacity="0.6" />
+          <path d="M35 21 Q31 24 27 26" fill="none" stroke={item.accentColor} strokeWidth="1.2" opacity="0.6" />
+          <circle cx="24" cy="22" r="2.4" fill="#FFE082" />
         </g>
       )}
       {item.id === 'cos_star_cloak' && (
         <g>
-          <path d="M14 36 L20 14 L28 14 L34 36 Q24 32 14 36 Z" fill={item.primaryColor} />
-          <circle cx="24" cy="23" r="3" fill={item.accentColor} />
-          <circle cx="19" cy="30" r="1.6" fill="#FFF" />
-          <circle cx="29" cy="29" r="1.6" fill="#FFF" />
+          <path d="M13 37 L19 13 L29 13 L35 37 Q24 32 13 37 Z" fill={item.primaryColor} stroke="#28356E" strokeWidth="1.3" strokeLinejoin="round" />
+          <polygon points="24,18 25.3,21.5 29,21.8 26.2,24 27,27.5 24,25.5 21,27.5 21.8,24 19,21.8 22.7,21.5" fill={item.accentColor} />
+          <circle cx="18.5" cy="30.5" r="1.5" fill="#FFF" />
+          <circle cx="29.5" cy="29.5" r="1.6" fill="#FFF" />
         </g>
       )}
       {item.id === 'cos_music_notes' && (
         <g>
-          <circle cx="17" cy="30" r="3.8" fill={item.primaryColor} />
-          <path d="M20.5 30 L20.5 16 L31 13.5 L31 27" fill="none" stroke={item.primaryColor} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="27.5" cy="27" r="3.8" fill={item.accentColor} />
+          <circle cx="16.5" cy="30.5" r="4" fill={item.primaryColor} stroke="#244E8F" strokeWidth="1.1" />
+          <path d="M20 30.5 L20 15.5 L31.5 13 L31.5 27.5" fill="none" stroke={item.primaryColor} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="28" cy="27.5" r="4" fill={item.accentColor} stroke="#9E486B" strokeWidth="1.1" />
+          <circle cx="35.5" cy="17.5" r="1.6" fill="#FFE082" />
         </g>
       )}
       {item.id === 'cos_sakura_petals' && (
         <g>
-          <ellipse cx="18" cy="19" rx="5" ry="3" transform="rotate(-25 18 19)" fill={item.primaryColor} />
-          <ellipse cx="31" cy="22" rx="5" ry="3" transform="rotate(28 31 22)" fill={item.primaryColor} />
-          <ellipse cx="23" cy="31" rx="5" ry="3" transform="rotate(-12 23 31)" fill={item.primaryColor} />
-          <circle cx="24" cy="24" r="2.2" fill={item.accentColor} />
+          <ellipse cx="17" cy="18.5" rx="5.4" ry="3.2" transform="rotate(-28 17 18.5)" fill={item.primaryColor} stroke="#C96482" strokeWidth="0.9" />
+          <ellipse cx="32" cy="21.5" rx="5.4" ry="3.2" transform="rotate(28 32 21.5)" fill={item.primaryColor} stroke="#C96482" strokeWidth="0.9" />
+          <ellipse cx="22.5" cy="32" rx="5.4" ry="3.2" transform="rotate(-12 22.5 32)" fill={item.primaryColor} stroke="#C96482" strokeWidth="0.9" />
+          <circle cx="24" cy="24" r="2.6" fill={item.accentColor} />
+          <circle cx="33" cy="33" r="1.5" fill="#FFE082" />
         </g>
       )}
     </svg>
@@ -187,6 +218,7 @@ export function StarlightAtelierPanel({
   onEquipCosmetic,
   onChangeHairColor,
   onOpenPartyQuest,
+  onOpenFashionShow,
 }: StarlightAtelierPanelProps) {
   const [studioStep, setStudioStep] = useState<AtelierStep>('base');
   const [selectedGenderTab, setSelectedGenderTab] = useState<AvatarGender>(
@@ -340,6 +372,10 @@ export function StarlightAtelierPanel({
       .trim()
       .replace(/^[.,!?;:'"()（）\s]+|[.,!?;:'"()（）\s]+$/g, '')
       .toLowerCase();
+    if (!normalized) {
+      setForgeError('请先输入英文单词再提交。');
+      return;
+    }
     if (normalized === currentTask.answer.toLowerCase()) {
       audioEngine.playCorrect();
       setForgeError(null);
@@ -373,46 +409,75 @@ export function StarlightAtelierPanel({
 
   return (
     <div className="space-y-5">
-      {/* 2-Step Guided Switcher: ① 选性别与基础形象 -> ② 服饰与饰品搭配 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE5DA] bg-white p-3.5">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-[#EDF4ED] p-1">
-          <button
-            type="button"
-            onClick={() => {
-              audioEngine.playClick();
-              setStudioStep('base');
-            }}
-            className={`flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 ${
-              studioStep === 'base'
-                ? 'bg-white text-[#1D2E25] shadow-xs'
-                : 'text-[#586B60] hover:text-[#1D2E25]'
-            }`}
-          >
-            <UserRound className="h-3.5 w-3.5 text-[#1F8A5B]" />
-            <span>01. 选性别与基础形象</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              audioEngine.playClick();
-              setStudioStep('wardrobe');
-            }}
-            className={`flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 ${
-              studioStep === 'wardrobe'
-                ? 'bg-white text-[#1D2E25] shadow-xs'
-                : 'text-[#586B60] hover:text-[#1D2E25]'
-            }`}
-          >
-            <Shirt className="h-3.5 w-3.5 text-[#C85A7C]" />
-            <span>02. 服饰与饰品搭配</span>
-          </button>
-        </div>
+      {/* 2-Step Guided Switcher with Warm Storybook Atelier Backdrop */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#DCE5DA] bg-gradient-to-r from-[#5D3D2E] via-[#7A5140] to-[#563A32] p-4 shadow-2xs">
+        <ScenicBackdropImage
+          src={SCENIC_ART.atelierDressingStudio}
+          alt="星光形象工坊试衣镜插画"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-50"
+        />
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(36, 22, 18, 0.82) 0%, rgba(36, 22, 18, 0.58) 58%, rgba(36, 22, 18, 0.42) 100%)',
+          }}
+        />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/92 p-1 shadow-xs backdrop-blur-xs">
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.playClick();
+                setStudioStep('base');
+              }}
+              className={`flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 ${
+                studioStep === 'base'
+                  ? 'bg-[#1F8A5B] text-white shadow-xs'
+                  : 'text-[#4D5F53] hover:text-[#1D2E25]'
+              }`}
+            >
+              <UserRound className="h-3.5 w-3.5" />
+              <span>01. 选性别与基础形象</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.playClick();
+                setStudioStep('wardrobe');
+              }}
+              className={`flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 ${
+                studioStep === 'wardrobe'
+                  ? 'bg-[#C85A7C] text-white shadow-xs'
+                  : 'text-[#4D5F53] hover:text-[#1D2E25]'
+              }`}
+            >
+              <Shirt className="h-3.5 w-3.5" />
+              <span>02. 服饰与饰品搭配</span>
+            </button>
+          </div>
 
-        <div className="text-xs text-[#586B60]">
-          当前形象：
-          <strong className="font-bold text-[#1D2E25]">
-            {AVATAR_GENDER_META[rpg.avatarGender ?? 'female'].label} · {currentBaseStyle.name}
-          </strong>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="rounded-xl bg-black/38 px-3.5 py-2 text-xs text-[#FFF6EB] backdrop-blur-xs">
+              当前形象：
+              <strong className="font-bold text-white">
+                {AVATAR_GENDER_META[rpg.avatarGender ?? 'female'].label} · {currentBaseStyle.name}
+              </strong>
+            </div>
+            {onOpenFashionShow && (
+              <button
+                type="button"
+                onClick={() => {
+                  audioEngine.playClick();
+                  onOpenFashionShow();
+                }}
+                className="flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#D98218] px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#BE6D11] whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>去主题穿搭秀 T 台 →</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -435,27 +500,34 @@ export function StarlightAtelierPanel({
       )}
 
       {/* Compact Mobile Live Mirror (desktop already mirrors live on the left CharacterHub sidebar) */}
-      <div className="flex flex-col items-center rounded-2xl border border-[#DCE5DA] bg-[#FAFDF9] p-4 text-center lg:hidden">
-        <HeroPaperDoll
-          rpg={rpg}
-          size={148}
-          previewOverride={hasPreview ? previewSlotMap : undefined}
+      <div className="relative flex flex-col items-center overflow-hidden rounded-2xl border border-[#DCE5DA] bg-[#FAFDF9] p-4 text-center lg:hidden">
+        <ScenicBackdropImage
+          src={SCENIC_ART.atelierDressingStudio}
+          alt="星光工坊镜前背景"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-22"
         />
-        <p className="mt-1 text-xs font-semibold text-[#1D2E25]">
-          {AVATAR_GENDER_META[rpg.avatarGender ?? 'female'].label} · {currentBaseStyle.name}
-        </p>
-        {hasPreview && (
-          <div className="mt-1.5 flex items-center gap-2 text-xs">
-            <span className="font-semibold text-[#7B4FA6]">正在试穿预览</span>
-            <button
-              type="button"
-              onClick={() => updatePreviewMap(() => ({}))}
-              className="font-bold text-[#1D2E25] underline underline-offset-2"
-            >
-              恢复当前穿搭
-            </button>
-          </div>
-        )}
+        <div className="relative z-10 flex flex-col items-center">
+          <HeroPaperDoll
+            rpg={rpg}
+            size={148}
+            previewOverride={hasPreview ? previewSlotMap : undefined}
+          />
+          <p className="mt-1 rounded-lg bg-white/85 px-3 py-0.5 text-xs font-semibold text-[#1D2E25]">
+            {AVATAR_GENDER_META[rpg.avatarGender ?? 'female'].label} · {currentBaseStyle.name}
+          </p>
+          {hasPreview && (
+            <div className="mt-1.5 flex items-center gap-2 text-xs">
+              <span className="font-semibold text-[#7B4FA6]">正在试穿预览</span>
+              <button
+                type="button"
+                onClick={() => updatePreviewMap(() => ({}))}
+                className="font-bold text-[#1D2E25] underline underline-offset-2"
+              >
+                恢复当前穿搭
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ── STEP 1: GENDER & BASE STYLE SELECTION ──────────────────────────── */}
@@ -829,14 +901,15 @@ export function StarlightAtelierPanel({
                       <div
                         key={key}
                         title={meta.sourceHint}
-                        className="rounded-xl px-2.5 py-2 text-center"
+                        className="flex flex-col items-center rounded-xl border border-black/5 px-2 py-2.5 text-center"
                         style={{ backgroundColor: meta.softBg }}
                       >
-                        <div className="text-[11px] font-bold" style={{ color: meta.color }}>
+                        <MaterialIcon materialKey={key} size={38} />
+                        <div className="mt-1 text-[11px] font-bold" style={{ color: meta.color }}>
                           {meta.name}
                         </div>
                         <div
-                          className="mt-0.5 font-display text-lg font-extrabold tabular-nums"
+                          className="font-display text-base font-extrabold leading-tight tabular-nums"
                           style={{ color: meta.color }}
                         >
                           ×{count}
@@ -900,19 +973,14 @@ export function StarlightAtelierPanel({
                   return (
                     <div
                       key={item.uid}
-                      className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 ${
+                      className={`item-card-lift flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 ${
                         equipped
                           ? 'border-[#1F8A5B] bg-[#F2FBF5]'
-                          : 'border-[#DCE5DA] bg-[#FAFDF9]'
+                          : 'border-[#DCE5DA] bg-[#FAFDF9] hover:bg-white'
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          className="h-7 w-7 shrink-0 rounded-lg border border-black/15"
-                          style={{
-                            background: `linear-gradient(135deg, ${tpl.primaryColor} 55%, ${tpl.accentColor} 55%)`,
-                          }}
-                        />
+                        <EquipmentIcon template={tpl} stars={item.stars} size={42} />
                         <div className="min-w-0">
                           <p
                             className="truncate text-xs font-extrabold"

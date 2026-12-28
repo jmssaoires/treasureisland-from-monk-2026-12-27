@@ -1,0 +1,505 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ── Pillar 0: Global Safety Net (Default Deny) ──────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Phase 3: Hardened Global Primitives ─────────────────────────────────
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // ── Pillar 2: Validation Blueprints (Anti-Update-Gap) ───────────────────
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'avatarGender',
+          'avatarBaseStyleId',
+          'level',
+          'coins',
+          'totalStars',
+          'schemaVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'avatarGender',
+          'avatarBaseStyleId',
+          'level',
+          'coins',
+          'totalStars',
+          'schemaVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        isValidId(data.uid) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 60 &&
+        data.avatarGender is string &&
+        data.avatarGender.size() >= 1 &&
+        data.avatarGender.size() <= 16 &&
+        (data.avatarGender == 'female' || data.avatarGender == 'male') &&
+        data.avatarBaseStyleId is string &&
+        data.avatarBaseStyleId.size() >= 1 &&
+        data.avatarBaseStyleId.size() <= 48 &&
+        data.avatarBaseStyleId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.level is number &&
+        data.level >= 1 &&
+        data.level <= 200 &&
+        data.coins is number &&
+        data.coins >= 0 &&
+        data.coins <= 9999999 &&
+        data.totalStars is number &&
+        data.totalStars >= 0 &&
+        data.totalStars <= 500 &&
+        data.schemaVersion is number &&
+        data.schemaVersion == 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerCloudSave(data, userId, saveId) {
+      return data.keys().hasAll([
+          'uid',
+          'saveSlot',
+          'schemaVersion',
+          'summaryLevel',
+          'summaryCoins',
+          'summaryStars',
+          'deviceLabel',
+          'progressData',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'saveSlot',
+          'schemaVersion',
+          'summaryLevel',
+          'summaryCoins',
+          'summaryStars',
+          'deviceLabel',
+          'progressData',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        isValidId(data.uid) &&
+        data.saveSlot is string &&
+        data.saveSlot == saveId &&
+        data.saveSlot.size() >= 1 &&
+        data.saveSlot.size() <= 32 &&
+        data.saveSlot.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.schemaVersion is number &&
+        data.schemaVersion == 1 &&
+        data.summaryLevel is number &&
+        data.summaryLevel >= 1 &&
+        data.summaryLevel <= 200 &&
+        data.summaryCoins is number &&
+        data.summaryCoins >= 0 &&
+        data.summaryCoins <= 9999999 &&
+        data.summaryStars is number &&
+        data.summaryStars >= 0 &&
+        data.summaryStars <= 500 &&
+        data.deviceLabel is string &&
+        data.deviceLabel.size() >= 1 &&
+        data.deviceLabel.size() <= 60 &&
+        data.progressData is map &&
+        data.progressData.keys().size() >= 1 &&
+        data.progressData.keys().size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicShowcase(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'bioEn',
+          'avatarGender',
+          'avatarBaseStyle',
+          'hairColor',
+          'jobId',
+          'outfitLookMode',
+          'hideBattleHat',
+          'equippedCosmetics',
+          'treehouseThemeId',
+          'placedFurniture',
+          'activePetId',
+          'level',
+          'totalStars',
+          'towerBestFloor',
+          'alchemyWordsCount',
+          'cafeReputation',
+          'streakDays',
+          'likesCount',
+          'schemaVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'bioEn',
+          'avatarGender',
+          'avatarBaseStyle',
+          'hairColor',
+          'jobId',
+          'outfitLookMode',
+          'hideBattleHat',
+          'equippedCosmetics',
+          'treehouseThemeId',
+          'placedFurniture',
+          'activePetId',
+          'level',
+          'totalStars',
+          'towerBestFloor',
+          'alchemyWordsCount',
+          'cafeReputation',
+          'streakDays',
+          'likesCount',
+          'schemaVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 60 &&
+        data.bioEn is string &&
+        data.bioEn.size() <= 100 &&
+        data.avatarGender is string &&
+        (data.avatarGender == 'female' || data.avatarGender == 'male') &&
+        data.avatarBaseStyle is string &&
+        data.avatarBaseStyle.size() >= 1 &&
+        data.avatarBaseStyle.size() <= 48 &&
+        data.avatarBaseStyle.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.hairColor is string &&
+        data.hairColor.size() >= 4 &&
+        data.hairColor.size() <= 16 &&
+        data.hairColor.matches('^#[0-9a-fA-F]{3,8}$') &&
+        data.jobId is string &&
+        data.jobId.size() >= 1 &&
+        data.jobId.size() <= 40 &&
+        data.jobId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.outfitLookMode is string &&
+        (data.outfitLookMode == 'base_style' || data.outfitLookMode == 'equipment') &&
+        data.hideBattleHat is bool &&
+        data.equippedCosmetics is map &&
+        data.equippedCosmetics.keys().size() <= 4 &&
+        data.treehouseThemeId is string &&
+        data.treehouseThemeId.size() >= 1 &&
+        data.treehouseThemeId.size() <= 48 &&
+        data.treehouseThemeId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.placedFurniture is map &&
+        data.placedFurniture.keys().size() <= 8 &&
+        data.activePetId is string &&
+        data.activePetId.size() >= 1 &&
+        data.activePetId.size() <= 48 &&
+        data.activePetId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.level is number &&
+        data.level >= 1 &&
+        data.level <= 200 &&
+        data.totalStars is number &&
+        data.totalStars >= 0 &&
+        data.totalStars <= 500 &&
+        data.towerBestFloor is number &&
+        data.towerBestFloor >= 0 &&
+        data.towerBestFloor <= 999 &&
+        data.alchemyWordsCount is number &&
+        data.alchemyWordsCount >= 0 &&
+        data.alchemyWordsCount <= 500 &&
+        data.cafeReputation is number &&
+        data.cafeReputation >= 0 &&
+        data.cafeReputation <= 999999 &&
+        data.streakDays is number &&
+        data.streakDays >= 0 &&
+        data.streakDays <= 3650 &&
+        data.likesCount is number &&
+        data.likesCount >= 0 &&
+        data.likesCount <= 999999 &&
+        data.schemaVersion is number &&
+        data.schemaVersion == 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShowcaseLike(data, targetUid, likerUid) {
+      return data.keys().hasAll(['targetUid', 'likerUid', 'createdAt']) &&
+        data.keys().hasOnly(['targetUid', 'likerUid', 'createdAt']) &&
+        data.targetUid is string &&
+        data.targetUid == targetUid &&
+        isValidId(data.targetUid) &&
+        data.likerUid is string &&
+        data.likerUid == likerUid &&
+        data.likerUid == request.auth.uid &&
+        isValidId(data.likerUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGuestbookNote(data, targetUid) {
+      return data.keys().hasAll([
+          'targetUid',
+          'authorUid',
+          'authorName',
+          'authorGender',
+          'authorStyle',
+          'messageEn',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'targetUid',
+          'authorUid',
+          'authorName',
+          'authorGender',
+          'authorStyle',
+          'messageEn',
+          'createdAt'
+        ]) &&
+        data.targetUid is string &&
+        data.targetUid == targetUid &&
+        isValidId(data.targetUid) &&
+        data.authorUid is string &&
+        data.authorUid == request.auth.uid &&
+        isValidId(data.authorUid) &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 60 &&
+        data.authorGender is string &&
+        (data.authorGender == 'female' || data.authorGender == 'male') &&
+        data.authorStyle is string &&
+        data.authorStyle.size() >= 1 &&
+        data.authorStyle.size() <= 48 &&
+        data.authorStyle.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.messageEn is string &&
+        data.messageEn.size() >= 2 &&
+        data.messageEn.size() <= 140 &&
+        data.createdAt is timestamp;
+    }
+
+    // ── Collection 1: /users/{userId} (Private Adventurer Profile) ──────────
+    match /users/{userId} {
+      allow list: if false;
+
+      allow get: if isOwner(userId) && isValidId(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().schemaVersion == existing().schemaVersion &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Rename adventurer display name
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+          // Action 2: Sync adventurer profile snapshot alongside cloud save
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'avatarGender',
+            'avatarBaseStyleId',
+            'level',
+            'coins',
+            'totalStars',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // ── Collection 2: /users/{userId}/saves/{saveId} (Master-Gated Save) ──
+      match /saves/{saveId} {
+        allow list: if false;
+
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(saveId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        // Pillar 1 (Master Gate) + Pillar 7 (Atomicity Guarantee via existsAfter/getAfter)
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(saveId) &&
+          isValidPlayerCloudSave(incoming(), userId, saveId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)) &&
+          getAfter(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(saveId) &&
+          isValidPlayerCloudSave(incoming(), userId, saveId) &&
+          incoming().uid == existing().uid &&
+          incoming().saveSlot == existing().saveSlot &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().schemaVersion == existing().schemaVersion &&
+          incoming().updatedAt == request.time && (
+            // Action: Sync full cloud progress snapshot
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'summaryLevel',
+              'summaryCoins',
+              'summaryStars',
+              'deviceLabel',
+              'progressData',
+              'updatedAt'
+            ])
+          ) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(saveId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+      }
+    }
+
+    // ── Collection 3: /publicShowcase/{userId} (Island Plaza & Leaderboards) ─
+    match /publicShowcase/{userId} {
+      allow get, list: if true;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidPublicShowcase(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().likesCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isValidPublicShowcase(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().schemaVersion == existing().schemaVersion &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Owner updates showcase card & leaderboard snapshot (cannot inflate likesCount)
+          (
+            isOwner(userId) &&
+            incoming().likesCount == existing().likesCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'bioEn',
+              'avatarGender',
+              'avatarBaseStyle',
+              'hairColor',
+              'jobId',
+              'outfitLookMode',
+              'hideBattleHat',
+              'equippedCosmetics',
+              'treehouseThemeId',
+              'placedFurniture',
+              'activePetId',
+              'level',
+              'totalStars',
+              'towerBestFloor',
+              'alchemyWordsCount',
+              'cafeReputation',
+              'streakDays',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Verified visitor atomically adds +1 starlight like paired with /likes/{myUid}
+          (
+            isVerifiedUser() &&
+            request.auth.uid != userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+            incoming().likesCount == existing().likesCount + 1 &&
+            !exists(/databases/$(database)/documents/publicShowcase/$(userId)/likes/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/publicShowcase/$(userId)/likes/$(request.auth.uid))
+          ) ||
+          // Action 3: Verified visitor atomically removes -1 starlight like paired with deleting /likes/{myUid}
+          (
+            isVerifiedUser() &&
+            request.auth.uid != userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+            incoming().likesCount == existing().likesCount - 1 &&
+            exists(/databases/$(database)/documents/publicShowcase/$(userId)/likes/$(request.auth.uid)) &&
+            !existsAfter(/databases/$(database)/documents/publicShowcase/$(userId)/likes/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // ── Subcollection 3a: Deduplicated Starlight Likes ────────────────────
+      match /likes/{likerUid} {
+        allow list: if false;
+
+        allow get: if isValidId(userId) && isValidId(likerUid);
+
+        allow create: if isOwner(likerUid) &&
+          likerUid != userId &&
+          isValidId(userId) &&
+          isValidId(likerUid) &&
+          isValidShowcaseLike(incoming(), userId, likerUid) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/publicShowcase/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isOwner(likerUid) && isValidId(userId) && isValidId(likerUid);
+      }
+
+      // ── Subcollection 3b: Treehouse English Blessing Guestbook ────────────
+      match /guestbook/{noteId} {
+        allow get, list: if isValidId(userId);
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(noteId) &&
+          isValidGuestbookNote(incoming(), userId) &&
+          incoming().authorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/publicShowcase/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(noteId) &&
+          (existing().authorUid == request.auth.uid || request.auth.uid == userId);
+      }
+    }
+  }
+}

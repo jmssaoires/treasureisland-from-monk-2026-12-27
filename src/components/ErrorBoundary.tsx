@@ -12,6 +12,7 @@ interface Props {
 
 interface State {
   hasError: boolean;
+  isCloudAuthError: boolean;
   copied: boolean;
   lastReport: BugReportPayload | null;
 }
@@ -19,12 +20,18 @@ interface State {
 export class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
+    isCloudAuthError: false,
     copied: false,
     lastReport: null,
   };
 
-  public static getDerivedStateFromError(): Partial<State> {
-    return { hasError: true };
+  public static getDerivedStateFromError(error: Error): Partial<State> {
+    const msg = error?.message ?? '';
+    const isCloudAuthError =
+      msg.includes('"operationType"') ||
+      msg.includes('permission-denied') ||
+      msg.includes('Missing or insufficient permissions');
+    return { hasError: true, isCloudAuthError };
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo) {
@@ -56,9 +63,13 @@ export class ErrorBoundary extends Component<Props, State> {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F3F7F2] p-6 text-[#1D2E25]">
         <div className="w-full max-w-md rounded-2xl border border-[#D7E2D6] bg-white p-7 text-center shadow-sm">
-          <h1 className="font-display text-2xl font-bold">页面遇到一个小问题</h1>
+          <h1 className="font-display text-2xl font-bold">
+            {this.state.isCloudAuthError ? '云端存档校验遇到异常' : '页面遇到一个小问题'}
+          </h1>
           <p className="mt-2 text-sm leading-relaxed text-[#586B60]">
-            错误原因和设备信息已自动记录，你可以刷新继续闯关（本地学习进度不会丢失）。
+            {this.state.isCloudAuthError
+              ? '云端存档读写权限暂时受限，请重新加载页面或重新登录 Google 账号（你的本地学习进度已安全保留）。'
+              : '错误原因和设备信息已自动记录，你可以刷新继续闯关（本地学习进度不会丢失）。'}
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             {this.state.lastReport && (

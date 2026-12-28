@@ -1,4 +1,5 @@
 import express from 'express';
+import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -208,7 +209,9 @@ async function startServer() {
   const app = express();
   const defaultJsonParser = express.json({ limit: '1mb' });
   app.use((req, res, next) => {
-    if (req.path === '/api/pronunciation-eval') return next();
+    if (req.path === '/api/pronunciation-eval' || req.path === '/api/ai/partner-voice-chat') {
+      return next();
+    }
     return defaultJsonParser(req, res, next);
   });
 
@@ -538,7 +541,11 @@ async function startServer() {
         return res.status(502).json({ error: 'AI 发音评测返回为空，请重新朗读再试' });
       }
 
-      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      const cleanedJson = rawJson
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
       const score = clampScore(parsed.score);
       const accuracy = clampScore(parsed.accuracy);
       const fluency = clampScore(parsed.fluency);
@@ -586,9 +593,693 @@ async function startServer() {
     }
   });
 
+  // ── AI Treehouse Partner Free English Chat (Gemini Interactions API) ──
+  const PARTNER_PERSONAS: Record<string, { name: string; role: string; style: string }> = {
+    luna: {
+      name: 'Luna',
+      role: 'gentle starlight scholar & tea lover on the floating islands',
+      style: 'warm, poetic, encouraging, uses clear junior-high English (CEFR A2-B1)',
+    },
+    moko: {
+      name: 'Moko',
+      role: 'energetic adventurer & pastry enthusiast who loves exploring islands',
+      style: 'cheerful, playful, enthusiastic, uses everyday conversational junior-high English',
+    },
+    kuri: {
+      name: 'Kuri',
+      role: 'calm forest craftsman & music-box tinkerer who loves nature and weather',
+      style: 'thoughtful, friendly, cozy, uses natural junior-high English sentences',
+    },
+  };
+
+  app.post('/api/ai/partner-chat', async (req, res) => {
+    try {
+      const clientIp = req.ip || 'unknown';
+      if (isRateLimited(`aichat_${clientIp}`, 30)) {
+        return res.status(429).json({ error: '聊天太快啦，请稍等几秒钟再和伙伴对话哦。' });
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: '尚未配置 GEMINI_API_KEY，请在 Settings > Secrets 中配置后再开启 AI 伙伴对话。',
+        });
+      }
+
+      const raw = (req.body ?? {}) as Record<string, unknown>;
+      const partnerId = String(raw.partnerId ?? '').trim();
+      const persona = PARTNER_PERSONAS[partnerId];
+      if (!persona) {
+        return res.status(400).json({ error: '无效的树屋伙伴编号' });
+      }
+
+      const userMessage = String(raw.userMessage ?? '').trim().slice(0, 280);
+      if (!userMessage) {
+        return res.status(400).json({ error: '请输入一句英文（或中英混合）来和伙伴聊天' });
+      }
+
+      const topic = String(raw.topic ?? 'Daily island life').trim().slice(0, 160);
+      const weatherNameZh = String(raw.weatherNameZh ?? '').trim().slice(0, 40);
+      const rawHistory = Array.isArray(raw.history) ? raw.history.slice(-8) : [];
+      const historyLines = rawHistory
+        .map((item) => {
+          if (!item || typeof item !== 'object') return null;
+          const rec = item as Record<string, unknown>;
+          const role = rec.role === 'partner' ? persona.name : 'Student';
+          const text = String(rec.text ?? '').trim().slice(0, 260);
+          return text ? `${role}: ${text}` : null;
+        })
+        .filter((x): x is string => x !== null);
+
+      const systemInstruction = [
+        `You are ${persona.name}, a ${persona.role} in a wholesome junior-high English adventure game called Context Islands.`,
+        `Personality: ${persona.style}.`,
+        'Your job is to reply naturally in 1 to 2 short, friendly English sentences (CEFR A2-B1) that keep the conversation going with a light follow-up question.',
+        'Also gently coach the student in Chinese (coachTipZh, max 48 Chinese characters): praise what they expressed well, and if there is any grammar/word-choice improvement, explain it kindly. If the student wrote Chinese, warmly guide them on how to say it in English.',
+        'Provide upgradedEn: a natural, idiomatic junior-high English version of what the student tried to say (max 140 chars).',
+        'Score (0-100 integer): reward genuine English attempts (70-100 for good/natural English, 50-69 for short/mixed attempts, 20-49 for pure Chinese or 1-word tries).',
+        'Return strictly valid JSON matching the schema.',
+      ].join('\n');
+
+      const promptText = [
+        `Conversation Topic: ${topic}`,
+        weatherNameZh ? `Current Island Weather: ${weatherNameZh}` : '',
+        historyLines.length > 0 ? `Recent Conversation:\n${historyLines.join('\n')}` : '',
+        `Student's latest message: "${userMessage}"`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              replyEn: { type: 'string', description: 'Partner reply in 1-2 friendly junior-high English sentences' },
+              replyZh: { type: 'string', description: 'Natural Chinese translation of replyEn' },
+              coachTipZh: { type: 'string', description: 'Concise, encouraging Chinese feedback & grammar tip' },
+              upgradedEn: { type: 'string', description: 'More natural English phrasing of the student message' },
+              praiseTag: { type: 'string', description: 'Short 2-6 character Chinese badge like 地道表达 or 勇敢开口' },
+              score: { type: 'integer', description: 'Expression quality score 0-100' },
+            },
+            required: ['replyEn', 'replyZh', 'coachTipZh', 'upgradedEn', 'praiseTag', 'score'],
+          },
+        },
+        store: false,
+      });
+
+      const rawJson = (interaction.output_text ?? '').trim();
+      if (!rawJson) {
+        return res.status(502).json({ error: '伙伴思考走神了，请再发一次试试。' });
+      }
+      const cleanedJson = rawJson
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+
+      return res.json({
+        replyEn: String(parsed.replyEn ?? '').trim().slice(0, 320),
+        replyZh: String(parsed.replyZh ?? '').trim().slice(0, 260),
+        coachTipZh: String(parsed.coachTipZh ?? '').trim().slice(0, 140),
+        upgradedEn: String(parsed.upgradedEn ?? '').trim().slice(0, 200),
+        praiseTag: String(parsed.praiseTag ?? '勇敢开口').trim().slice(0, 20),
+        score: clampScore(parsed.score),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/403|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
+        return res.status(403).json({
+          error: 'Gemini API 密钥无效或无权限，请在 Settings > Secrets 中检查配置。',
+        });
+      }
+      if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
+        return res.status(429).json({ error: 'AI 对话当前配额紧张，请稍后再试。' });
+      }
+      return res.status(502).json({ error: 'AI 伙伴对话服务暂时不可用，请稍后重试。' });
+    }
+  });
+
+  // ── AI Treehouse Partner Voice Chat (Multimodal Audio -> Gemini Interactions API) ──
+  const ALLOWED_VOICE_MIMES = new Set([
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg',
+    'audio/wav',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/aac',
+    'audio/flac',
+  ]);
+
+  app.post('/api/ai/partner-voice-chat', express.json({ limit: '4mb' }), async (req, res) => {
+    try {
+      const clientIp = req.ip || 'unknown';
+      if (isRateLimited(`aivoice_${clientIp}`, 24)) {
+        return res.status(429).json({ error: '语音聊天太快啦，请稍等几秒钟再和伙伴说话哦。' });
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: '尚未配置 GEMINI_API_KEY，请在 Settings > Secrets 中配置后再开启语音直聊。',
+        });
+      }
+
+      const raw = (req.body ?? {}) as Record<string, unknown>;
+      const partnerId = String(raw.partnerId ?? '').trim();
+      const persona = PARTNER_PERSONAS[partnerId];
+      if (!persona) {
+        return res.status(400).json({ error: '无效的树屋伙伴编号' });
+      }
+
+      const rawMime = String(raw.mimeType ?? 'audio/webm').split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_VOICE_MIMES.has(rawMime)) {
+        return res.status(400).json({ error: '不支持的音频格式，请使用麦克风重新录制。' });
+      }
+
+      const audioBase64 = String(raw.audioBase64 ?? '').replace(/\s+/g, '');
+      if (audioBase64.length < 400) {
+        return res.status(400).json({ error: '录音时间太短，请按住或点击麦克风清晰说出英文后再发送。' });
+      }
+      if (audioBase64.length > 3_600_000) {
+        return res.status(413).json({ error: '语音过长（建议 12 秒以内），请分段和伙伴聊天哦。' });
+      }
+      if (!/^[A-Za-z0-9+/=]+$/.test(audioBase64)) {
+        return res.status(400).json({ error: '音频数据格式无效，请重新录音。' });
+      }
+
+      const topic = String(raw.topic ?? 'Daily island life').trim().slice(0, 160);
+      const weatherNameZh = String(raw.weatherNameZh ?? '').trim().slice(0, 40);
+      const rawHistory = Array.isArray(raw.history) ? raw.history.slice(-8) : [];
+      const historyLines = rawHistory
+        .map((item) => {
+          if (!item || typeof item !== 'object') return null;
+          const rec = item as Record<string, unknown>;
+          const role = rec.role === 'partner' ? persona.name : 'Student';
+          const text = String(rec.text ?? '').trim().slice(0, 260);
+          return text ? `${role}: ${text}` : null;
+        })
+        .filter((x): x is string => x !== null);
+
+      const systemInstruction = [
+        `You are ${persona.name}, a ${persona.role} in a wholesome junior-high English adventure game called Context Islands.`,
+        `Personality: ${persona.style}.`,
+        'Listen carefully to the student audio recording.',
+        '1. Transcribe accurately what the student said into transcriptEn (if they spoke mixed Chinese/English, capture it faithfully; if nearly silent/unclear, write "(unclear audio)").',
+        '2. Reply naturally in 1 to 2 short, friendly junior-high English sentences (CEFR A2-B1) with a warm follow-up question.',
+        '3. Provide replyZh: natural Chinese translation of replyEn.',
+        '4. Provide coachTipZh (max 56 Chinese chars): praise their spoken bravery/pronunciation AND give 1 gentle tip on pronunciation or grammar.',
+        '5. Provide upgradedEn: a natural, idiomatic junior-high English phrasing of what the student meant.',
+        '6. Give score (0-100 expression quality) and pronunciationScore (0-100 clarity/intonation/fluency; if unclear audio, give <= 35).',
+        'Return strictly valid JSON matching the schema.',
+      ].join('\n');
+
+      const promptText = [
+        `Conversation Topic: ${topic}`,
+        weatherNameZh ? `Current Island Weather: ${weatherNameZh}` : '',
+        historyLines.length > 0 ? `Recent Conversation:\n${historyLines.join('\n')}` : '',
+        'Listen to the student audio above and respond in strictly valid JSON.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: [
+          {
+            type: 'audio',
+            mime_type: rawMime,
+            data: audioBase64,
+          },
+          {
+            type: 'text',
+            text: promptText,
+          },
+        ],
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              transcriptEn: { type: 'string', description: 'Accurate transcription of what the student spoke' },
+              replyEn: { type: 'string', description: 'Partner reply in 1-2 friendly junior-high English sentences' },
+              replyZh: { type: 'string', description: 'Natural Chinese translation of replyEn' },
+              coachTipZh: { type: 'string', description: 'Concise encouraging Chinese pronunciation & expression feedback' },
+              upgradedEn: { type: 'string', description: 'Natural idiomatic English version of what the student meant' },
+              praiseTag: { type: 'string', description: 'Short 2-6 character Chinese badge like 语音流畅 or 勇敢开口' },
+              score: { type: 'integer', description: 'Overall expression score 0-100' },
+              pronunciationScore: { type: 'integer', description: 'Spoken pronunciation & fluency score 0-100' },
+            },
+            required: [
+              'transcriptEn',
+              'replyEn',
+              'replyZh',
+              'coachTipZh',
+              'upgradedEn',
+              'praiseTag',
+              'score',
+              'pronunciationScore',
+            ],
+          },
+        },
+        store: false,
+      });
+
+      const rawJson = (interaction.output_text ?? '').trim();
+      if (!rawJson) {
+        return res.status(502).json({ error: '伙伴没听清刚才的话，请再说一次试试。' });
+      }
+      const cleanedJson = rawJson
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+
+      return res.json({
+        transcriptEn: String(parsed.transcriptEn ?? '').trim().slice(0, 320),
+        replyEn: String(parsed.replyEn ?? '').trim().slice(0, 320),
+        replyZh: String(parsed.replyZh ?? '').trim().slice(0, 260),
+        coachTipZh: String(parsed.coachTipZh ?? '').trim().slice(0, 160),
+        upgradedEn: String(parsed.upgradedEn ?? '').trim().slice(0, 220),
+        praiseTag: String(parsed.praiseTag ?? '语音达人').trim().slice(0, 20),
+        score: clampScore(parsed.score),
+        pronunciationScore: clampScore(parsed.pronunciationScore),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/403|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
+        return res.status(403).json({
+          error: 'Gemini API 密钥无效或无权限，请在 Settings > Secrets 中检查配置。',
+        });
+      }
+      if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
+        return res.status(429).json({ error: 'AI 语音对话当前配额紧张，请稍后再试。' });
+      }
+      return res.status(502).json({ error: 'AI 伙伴语音直聊服务暂时不可用，请稍后重试。' });
+    }
+  });
+
+  // ── Zhongkao English Essay AI Grader (Gemini Interactions API) ──
+  app.post('/api/ai/essay-grade', async (req, res) => {
+    try {
+      const clientIp = req.ip || 'unknown';
+      if (isRateLimited(`aiessay_${clientIp}`, 15)) {
+        return res.status(429).json({ error: '作文批改请求过于频繁，请稍等片刻再提交。' });
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: '尚未配置 GEMINI_API_KEY，请在 Settings > Secrets 中配置后再使用 AI 作文批改。',
+        });
+      }
+
+      const raw = (req.body ?? {}) as Record<string, unknown>;
+      const topicTitle = String(raw.topicTitle ?? '').trim().slice(0, 140);
+      const requirements = String(raw.requirements ?? '').trim().slice(0, 500);
+      const essayText = String(raw.essayText ?? '').trim();
+
+      if (!topicTitle) {
+        return res.status(400).json({ error: '请先选择或填写作文题目。' });
+      }
+      if (essayText.length < 25) {
+        return res.status(400).json({ error: '作文内容太短啦，请至少写出 2–3 句完整英文后再请 AI 老师批改。' });
+      }
+      if (essayText.length > 2400) {
+        return res.status(400).json({ error: '作文超出字数限制（最多 2400 字符），请精简至中考篇幅后重试。' });
+      }
+
+      const systemInstruction = [
+        'You are an experienced, warm Chinese Zhongkao (junior-high high-school entrance exam) English grading teacher.',
+        'Grade the student English essay fairly using the official 15-point Zhongkao rubric:',
+        '- contentScore (integer 0-5): relevance to topic & coverage of prompt points',
+        '- languageScore (integer 0-5): grammar accuracy, vocabulary variety, idiomatic phrasing',
+        '- structureScore (integer 0-5): clear opening/body/ending, cohesive linking words',
+        '- totalScore = contentScore + languageScore + structureScore (0-15)',
+        '- percentScore = Math.round((totalScore / 15) * 100)',
+        '- bandLabel: "一档·高分佳作" (13-15), "二档·良好达标" (10-12), "三档·基础合格" (7-9), or "四档·继续加油" (0-6)',
+        'Provide:',
+        '- overallCommentZh: warm, concrete Chinese teacher summary (60-120 Chinese chars) highlighting strengths and next improvement focus.',
+        '- highlights: 1 to 3 genuinely good sentences or phrases from the student essay with praiseZh explaining why they score well.',
+        '- corrections: 1 to 5 concrete sentence/phrase fixes (exact original substring, improved version, concise Chinese reasonZh). If the essay is near-perfect, suggest 1-2 high-score upgrade expressions.',
+        '- modelEssayEn: a clean, authentic ~90-105 word Band-1 Zhongkao reference essay on the exact same topic.',
+        'Return strictly valid JSON matching the schema.',
+      ].join('\n');
+
+      const promptText = [
+        `Essay Topic: ${topicTitle}`,
+        requirements ? `Prompt Requirements:\n${requirements}` : '',
+        `Student Essay:\n"""\n${essayText}\n"""`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              totalScore: { type: 'integer', description: 'Total Zhongkao score 0-15' },
+              percentScore: { type: 'integer', description: 'Percentage score 0-100' },
+              bandLabel: { type: 'string', description: 'Zhongkao grading band label in Chinese' },
+              contentScore: { type: 'integer', description: 'Content & relevance score 0-5' },
+              languageScore: { type: 'integer', description: 'Grammar & vocabulary score 0-5' },
+              structureScore: { type: 'integer', description: 'Structure & coherence score 0-5' },
+              overallCommentZh: { type: 'string', description: 'Warm constructive Chinese teacher summary' },
+              highlights: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    sentence: { type: 'string' },
+                    praiseZh: { type: 'string' },
+                  },
+                  required: ['sentence', 'praiseZh'],
+                },
+              },
+              corrections: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    original: { type: 'string' },
+                    improved: { type: 'string' },
+                    reasonZh: { type: 'string' },
+                  },
+                  required: ['original', 'improved', 'reasonZh'],
+                },
+              },
+              modelEssayEn: { type: 'string', description: 'Band-1 90-105 word Zhongkao model essay' },
+            },
+            required: [
+              'totalScore',
+              'percentScore',
+              'bandLabel',
+              'contentScore',
+              'languageScore',
+              'structureScore',
+              'overallCommentZh',
+              'highlights',
+              'corrections',
+              'modelEssayEn',
+            ],
+          },
+        },
+        store: false,
+      });
+
+      const rawJson = (interaction.output_text ?? '').trim();
+      if (!rawJson) {
+        return res.status(502).json({ error: 'AI 阅卷老师暂时繁忙，请稍后再试。' });
+      }
+      const cleanedJson = rawJson
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+
+      const clamp5 = (val: unknown): number => {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return 3;
+        return Math.max(0, Math.min(5, Math.round(n)));
+      };
+
+      const contentScore = clamp5(parsed.contentScore);
+      const languageScore = clamp5(parsed.languageScore);
+      const structureScore = clamp5(parsed.structureScore);
+      const totalScore = Math.max(0, Math.min(15, contentScore + languageScore + structureScore));
+      const percentScore = Math.round((totalScore / 15) * 100);
+      const bandLabel =
+        totalScore >= 13
+          ? '一档 · 高分佳作'
+          : totalScore >= 10
+          ? '二档 · 良好达标'
+          : totalScore >= 7
+          ? '三档 · 基础合格'
+          : '四档 · 继续加油';
+
+      const highlights = Array.isArray(parsed.highlights)
+        ? parsed.highlights
+            .slice(0, 4)
+            .map((h) => {
+              if (!h || typeof h !== 'object') return null;
+              const rec = h as Record<string, unknown>;
+              const sentence = String(rec.sentence ?? '').trim().slice(0, 220);
+              const praiseZh = String(rec.praiseZh ?? '').trim().slice(0, 140);
+              return sentence && praiseZh ? { sentence, praiseZh } : null;
+            })
+            .filter((x): x is { sentence: string; praiseZh: string } => x !== null)
+        : [];
+
+      const corrections = Array.isArray(parsed.corrections)
+        ? parsed.corrections
+            .slice(0, 6)
+            .map((c) => {
+              if (!c || typeof c !== 'object') return null;
+              const rec = c as Record<string, unknown>;
+              const original = String(rec.original ?? '').trim().slice(0, 220);
+              const improved = String(rec.improved ?? '').trim().slice(0, 240);
+              const reasonZh = String(rec.reasonZh ?? '').trim().slice(0, 160);
+              return original && improved && reasonZh ? { original, improved, reasonZh } : null;
+            })
+            .filter((x): x is { original: string; improved: string; reasonZh: string } => x !== null)
+        : [];
+
+      return res.json({
+        totalScore,
+        percentScore,
+        bandLabel,
+        contentScore,
+        languageScore,
+        structureScore,
+        overallCommentZh: String(parsed.overallCommentZh ?? '').trim().slice(0, 320),
+        highlights,
+        corrections,
+        modelEssayEn: String(parsed.modelEssayEn ?? '').trim().slice(0, 1400),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/403|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
+        return res.status(403).json({
+          error: 'Gemini API 密钥无效或无权限，请在 Settings > Secrets 中检查配置。',
+        });
+      }
+      if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
+        return res.status(429).json({ error: 'AI 作文批改当前配额紧张，请稍后再试。' });
+      }
+      return res.status(502).json({ error: 'AI 作文批改服务暂时不可用，请稍后重试。' });
+    }
+  });
+
+  // ── AI Personalized Mistake Micro-Story Generator (Gemini Interactions API) ──
+  app.post('/api/ai/mistake-story', async (req, res) => {
+    try {
+      const clientIp = req.ip || 'unknown';
+      if (isRateLimited(`aistory_${clientIp}`, 15)) {
+        return res.status(429).json({ error: '微故事生成过于频繁，请稍等片刻再试。' });
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: '尚未配置 GEMINI_API_KEY，请在 Settings > Secrets 中配置后再生成 AI 错题故事。',
+        });
+      }
+
+      const raw = (req.body ?? {}) as Record<string, unknown>;
+      const rawWords = Array.isArray(raw.words) ? raw.words : [];
+      const cleanWords = rawWords
+        .slice(0, 6)
+        .map((item) => {
+          if (!item || typeof item !== 'object') return null;
+          const rec = item as Record<string, unknown>;
+          const word = String(rec.word ?? '').trim().slice(0, 40);
+          const meaning = String(rec.meaning ?? '').trim().slice(0, 60);
+          const pos = String(rec.pos ?? '').trim().slice(0, 16);
+          if (!word || !meaning) return null;
+          return { word, meaning, pos };
+        })
+        .filter((x): x is { word: string; meaning: string; pos: string } => x !== null);
+
+      if (cleanWords.length < 2) {
+        return res.status(400).json({ error: '请至少选择 2 个错题单词来编织冒险微故事。' });
+      }
+
+      const wordListPrompt = cleanWords
+        .map((w, i) => `${i + 1}. "${w.word}" (${w.pos || 'word'}): ${w.meaning}`)
+        .join('\n');
+
+      const systemInstruction = [
+        'You are a creative English storyteller for Chinese junior-high students (Grades 7-9) playing a cozy floating-island adventure game.',
+        'Weave ALL of the given target vocabulary words naturally into a fun, memorable 3-paragraph short adventure story (CEFR A2-B1, total ~110-160 English words).',
+        'Use the exact target word spelling (or clear simple form) in the story.',
+        'Then create 1 context cloze quiz question for EACH target word (up to 5 blanks): provide a natural sentence from/inspired by the story with "_____" where the target word belongs, the exact answerWord, 3 plausible junior-high English distractors (same part of speech when possible, never duplicating answerWord), and a concise Chinese hintZh.',
+        'Return strictly valid JSON matching the schema.',
+      ].join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: `Target words to include:\n${wordListPrompt}\n\nGenerate the floating-island micro-story and context cloze blanks in JSON.`,
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              titleEn: { type: 'string', description: 'Catchy English story title' },
+              titleZh: { type: 'string', description: 'Chinese translation of title' },
+              paragraphs: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    en: { type: 'string', description: 'English paragraph (2-3 sentences)' },
+                    zh: { type: 'string', description: 'Chinese translation of paragraph' },
+                  },
+                  required: ['en', 'zh'],
+                },
+              },
+              blanks: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    sentenceWithBlank: { type: 'string', description: 'English sentence containing _____ for the target word' },
+                    answerWord: { type: 'string', description: 'Correct target English word' },
+                    distractors: {
+                      type: 'array',
+                      items: { type: 'string' },
+                      description: '3 plausible English distractor words',
+                    },
+                    hintZh: { type: 'string', description: 'Short Chinese meaning or context hint' },
+                  },
+                  required: ['sentenceWithBlank', 'answerWord', 'distractors', 'hintZh'],
+                },
+              },
+            },
+            required: ['titleEn', 'titleZh', 'paragraphs', 'blanks'],
+          },
+        },
+        store: false,
+      });
+
+      const rawJson = (interaction.output_text ?? '').trim();
+      if (!rawJson) {
+        return res.status(502).json({ error: 'AI 微故事返回为空，请再试一次。' });
+      }
+      const cleanedJson = rawJson
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+
+      const paragraphs = Array.isArray(parsed.paragraphs)
+        ? parsed.paragraphs
+            .slice(0, 4)
+            .map((p) => {
+              const rec = (p ?? {}) as Record<string, unknown>;
+              return {
+                en: String(rec.en ?? '').trim().slice(0, 600),
+                zh: String(rec.zh ?? '').trim().slice(0, 500),
+              };
+            })
+            .filter((p) => p.en.length > 0)
+        : [];
+
+      const blanks = Array.isArray(parsed.blanks)
+        ? parsed.blanks
+            .slice(0, 6)
+            .map((b, idx) => {
+              const rec = (b ?? {}) as Record<string, unknown>;
+              const answerWord = String(rec.answerWord ?? '').trim().slice(0, 40);
+              const sentenceWithBlank = String(rec.sentenceWithBlank ?? '').trim().slice(0, 260);
+              const hintZh = String(rec.hintZh ?? '').trim().slice(0, 80);
+              const rawDistractors = Array.isArray(rec.distractors)
+                ? rec.distractors.map((d) => String(d).trim().slice(0, 40)).filter(Boolean)
+                : [];
+              const options: string[] = [answerWord];
+              const seenLower = new Set<string>([answerWord.toLowerCase()]);
+              for (const d of rawDistractors) {
+                const low = d.toLowerCase();
+                if (!seenLower.has(low) && options.length < 4) {
+                  seenLower.add(low);
+                  options.push(d);
+                }
+              }
+              for (const cw of cleanWords) {
+                if (options.length >= 4) break;
+                const low = cw.word.toLowerCase();
+                if (!seenLower.has(low)) {
+                  seenLower.add(low);
+                  options.push(cw.word);
+                }
+              }
+              for (let i = options.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [options[i], options[j]] = [options[j], options[i]];
+              }
+              return {
+                id: `blank-${idx + 1}`,
+                sentenceWithBlank,
+                answerWord,
+                options,
+                hintZh,
+              };
+            })
+            .filter((b) => b.answerWord && b.sentenceWithBlank && b.options.length >= 2)
+        : [];
+
+      if (paragraphs.length === 0) {
+        return res.status(502).json({ error: '未能生成完整微故事，请重试。' });
+      }
+
+      return res.json({
+        titleEn: String(parsed.titleEn ?? 'Floating Island Tale').trim().slice(0, 100),
+        titleZh: String(parsed.titleZh ?? '浮岛奇遇微故事').trim().slice(0, 80),
+        targetWords: cleanWords.map((w) => w.word),
+        paragraphs,
+        blanks,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/403|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
+        return res.status(403).json({
+          error: 'Gemini API 密钥无效或无权限，请在 Settings > Secrets 中检查配置。',
+        });
+      }
+      if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
+        return res.status(429).json({ error: 'AI 故事生成配额紧张，请稍后再试。' });
+      }
+      return res.status(502).json({ error: 'AI 错题微故事服务暂时不可用，请稍后重试。' });
+    }
+  });
+
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -601,7 +1292,7 @@ async function startServer() {
   }
 
   const PORT = Number(process.env.PORT) || 3000;
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://localhost:${PORT}`);
   });
 }

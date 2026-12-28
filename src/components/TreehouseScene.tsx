@@ -5,6 +5,7 @@ import type {
   TreehouseFurnitureId,
   TreehouseSlot,
   TreehouseThemeId,
+  WeatherId,
 } from '../types';
 import { BESTIARY_SPECIES } from '../data/rpgData';
 import { PARTY_COMPANIONS } from '../data/partyAtelierData';
@@ -12,6 +13,8 @@ import {
   getTreehouseThemeById,
   TREEHOUSE_SLOT_META,
 } from '../data/treehouseData';
+import { getPetStageForXp } from '../data/depthSystemsData';
+import { WEATHER_BY_ID } from '../data/deepExpansionData';
 import { HeroPaperDoll } from './HeroPaperDoll';
 import { PetAvatar } from './PetAvatar';
 
@@ -19,6 +22,7 @@ interface TreehouseSceneProps {
   rpg: RpgState;
   activePet: CompanionPet;
   invitedPartnerId: PartnerId;
+  weatherId?: WeatherId;
   previewThemeId?: TreehouseThemeId | null;
   previewFurniture?: { slot: TreehouseSlot; id: TreehouseFurnitureId | null } | null;
   activeSlot?: TreehouseSlot | null;
@@ -222,6 +226,7 @@ export function TreehouseScene({
   rpg,
   activePet,
   invitedPartnerId,
+  weatherId,
   previewThemeId,
   previewFurniture,
   activeSlot,
@@ -239,9 +244,14 @@ export function TreehouseScene({
   };
 
   const partner = PARTY_COMPANIONS.find((p) => p.id === invitedPartnerId) ?? PARTY_COMPANIONS[0];
+  const activeWeather = weatherId ? WEATHER_BY_ID[weatherId] : null;
   const isStarlight = theme.id === 'theme_starlight_dome';
+  const isNightWindow = activeWeather ? Boolean(activeWeather.isNight) : isStarlight;
   const isSakura = theme.id === 'theme_sakura_loft';
   const isCandy = theme.id === 'theme_candy_bakery';
+  const windowSkyTop = activeWeather ? activeWeather.skyTop : theme.skyTop;
+  const windowSkyBottom = activeWeather ? activeWeather.skyBottom : theme.skyBottom;
+  const hasCafeSign = (rpg.treehouseCafe?.reputation ?? 0) >= 80;
 
   const displayedSpecies = (th.displayedBestiaryIds ?? []).slice(0, 3);
 
@@ -261,7 +271,7 @@ export function TreehouseScene({
           className="h-full w-full"
           preserveAspectRatio="xMidYMid slice"
           role="img"
-          aria-label={`浮岛树屋室内场景：${theme.name}`}
+          aria-label={`浮岛树屋室内场景：${theme.name}${activeWeather ? ` · ${activeWeather.nameZh}` : ''}`}
         >
           <defs>
             <linearGradient id="thWallGrad" x1="0" y1="0" x2="0" y2="1">
@@ -269,12 +279,15 @@ export function TreehouseScene({
               <stop offset="100%" stopColor={theme.wallBottom} />
             </linearGradient>
             <linearGradient id="thSkyGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={theme.skyTop} />
-              <stop offset="100%" stopColor={theme.skyBottom} />
+              <stop offset="0%" stopColor={windowSkyTop} />
+              <stop offset="100%" stopColor={windowSkyBottom} />
             </linearGradient>
+            <clipPath id="thWindowClip">
+              <path d="M332 276 L332 146 C332 82, 628 82, 628 146 L628 276 Z" />
+            </clipPath>
             <linearGradient id="thSunBeam" x1="0" y1="0" x2="0.4" y2="1">
-              <stop offset="0%" stopColor={isStarlight ? '#D6DFFF' : '#FFF7D4'} stopOpacity={isStarlight ? '0.16' : '0.32'} />
-              <stop offset="100%" stopColor={isStarlight ? '#D6DFFF' : '#FFF7D4'} stopOpacity="0" />
+              <stop offset="0%" stopColor={isNightWindow ? '#D6DFFF' : '#FFF7D4'} stopOpacity={isNightWindow ? '0.16' : '0.32'} />
+              <stop offset="100%" stopColor={isNightWindow ? '#D6DFFF' : '#FFF7D4'} stopOpacity="0" />
             </linearGradient>
             <linearGradient id="thFloorGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={theme.floorColor} />
@@ -355,13 +368,13 @@ export function TreehouseScene({
             const ly = i % 2 === 0 ? 105 : 109;
             return (
               <g key={lx}>
-                <circle cx={lx} cy={ly} r="10" fill="#FFE699" opacity={isStarlight ? '0.45' : '0.26'} />
+                <circle cx={lx} cy={ly} r="10" fill="#FFE699" opacity={isNightWindow ? '0.48' : '0.26'} />
                 <circle cx={lx} cy={ly} r="4" fill="#FFF2BA" stroke="#D99B38" strokeWidth="1" />
               </g>
             );
           })}
 
-          {/* ── Big Center-Top Arched Treehouse Window ───────────────────────── */}
+          {/* ── Big Center-Top Arched Treehouse Window (Dynamic Weather) ────── */}
           <g>
             <path
               d="M332 276 L332 146 C332 82, 628 82, 628 146 L628 276 Z"
@@ -369,56 +382,91 @@ export function TreehouseScene({
               stroke={theme.beamColor}
               strokeWidth="12"
             />
-            {/* Floating Distant Maple Island Silhouette */}
-            <ellipse cx="415" cy="240" rx="56" ry="20" fill={isStarlight ? '#445896' : '#8CCB9B'} opacity="0.7" />
-            <ellipse cx="558" cy="248" rx="48" ry="17" fill={isStarlight ? '#37487D' : '#7BC08D'} opacity="0.65" />
+            <g clipPath="url(#thWindowClip)">
+              {/* Floating Distant Maple Island Silhouette */}
+              <ellipse cx="415" cy="242" rx="56" ry="20" fill={isNightWindow ? '#445896' : '#8CCB9B'} opacity="0.72" />
+              <ellipse cx="558" cy="248" rx="48" ry="17" fill={isNightWindow ? '#37487D' : '#7BC08D'} opacity="0.68" />
 
-            {/* Sky Details per Theme */}
-            {isStarlight ? (
-              <>
-                <circle cx="545" cy="148" r="24" fill="#FCE594" />
-                <circle cx="556" cy="141" r="21" fill={theme.skyTop} />
-                {[
-                  [388, 134],
-                  [432, 118],
-                  [480, 152],
-                  [590, 180],
-                  [392, 188],
-                ].map(([sx, sy], i) => (
-                  <circle key={i} cx={sx} cy={sy} r={i % 2 === 0 ? 2.5 : 1.7} fill="#FFF7CC" />
-                ))}
-              </>
-            ) : isSakura ? (
-              <>
-                <ellipse cx="408" cy="154" rx="34" ry="13" fill="#FFFFFF" opacity="0.82" />
-                <ellipse cx="556" cy="170" rx="28" ry="11" fill="#FFFFFF" opacity="0.75" />
-                {[
-                  [385, 135],
-                  [448, 165],
-                  [505, 128],
-                  [570, 148],
-                  [420, 210],
-                  [538, 206],
-                ].map(([px, py], i) => (
-                  <ellipse
-                    key={i}
-                    cx={px}
-                    cy={py}
-                    rx="6"
-                    ry="3.5"
-                    transform={`rotate(${i * 32 - 20} ${px} ${py})`}
-                    fill="#F7A7BC"
-                  />
-                ))}
-              </>
-            ) : (
-              <>
-                <circle cx="562" cy="142" r="22" fill="#FFF3B8" opacity="0.9" />
-                <ellipse cx="410" cy="150" rx="36" ry="14" fill="#FFFFFF" opacity="0.88" />
-                <ellipse cx="436" cy="144" rx="22" ry="12" fill="#FFFFFF" opacity="0.92" />
-                <ellipse cx="526" cy="186" rx="28" ry="10" fill="#FFFFFF" opacity="0.75" />
-              </>
-            )}
+              {/* Dynamic Weather Sky Details */}
+              {weatherId === 'starfall_night' || (!weatherId && isStarlight) ? (
+                <>
+                  <circle cx="545" cy="148" r="24" fill="#FCE594" />
+                  <circle cx="556" cy="141" r="21" fill={windowSkyTop} />
+                  {/* Golden shooting star */}
+                  <line x1="378" y1="126" x2="444" y2="164" stroke="#FFF4B8" strokeWidth="2.4" strokeLinecap="round" opacity="0.88" />
+                  <circle cx="445" cy="165" r="3.4" fill="#FFF9D6" />
+                  {[
+                    [388, 134],
+                    [432, 118],
+                    [480, 152],
+                    [590, 180],
+                    [392, 188],
+                    [516, 124],
+                  ].map(([sx, sy], i) => (
+                    <circle key={i} cx={sx} cy={sy} r={i % 2 === 0 ? 2.5 : 1.7} fill="#FFF7CC" />
+                  ))}
+                </>
+              ) : weatherId === 'sakura_rain' || (!weatherId && isSakura) ? (
+                <>
+                  <ellipse cx="408" cy="154" rx="34" ry="13" fill="#FFFFFF" opacity="0.82" />
+                  <ellipse cx="556" cy="170" rx="28" ry="11" fill="#FFFFFF" opacity="0.75" />
+                  {[
+                    [375, 132],
+                    [446, 162],
+                    [505, 126],
+                    [570, 148],
+                    [418, 208],
+                    [538, 204],
+                    [474, 182],
+                  ].map(([px, py], i) => (
+                    <ellipse
+                      key={i}
+                      cx={px}
+                      cy={py}
+                      rx="6.2"
+                      ry="3.6"
+                      transform={`rotate(${i * 32 - 20} ${px} ${py})`}
+                      fill="#F59AB3"
+                    />
+                  ))}
+                </>
+              ) : weatherId === 'rainbow_shower' ? (
+                <>
+                  {/* Rainbow arch across window */}
+                  <path d="M352 246 A128 118 0 0 1 608 246" fill="none" stroke="#F07B8B" strokeWidth="6" opacity="0.65" />
+                  <path d="M359 246 A121 111 0 0 1 601 246" fill="none" stroke="#F4C542" strokeWidth="6" opacity="0.65" />
+                  <path d="M366 246 A114 104 0 0 1 594 246" fill="none" stroke="#6AC78C" strokeWidth="6" opacity="0.65" />
+                  <path d="M373 246 A107 97 0 0 1 587 246" fill="none" stroke="#6AB2E8" strokeWidth="6" opacity="0.65" />
+                  {/* Sunlit rain streaks */}
+                  {[370, 415, 462, 512, 560, 598].map((rx, idx) => (
+                    <line
+                      key={rx}
+                      x1={rx}
+                      y1={118 + (idx % 2) * 18}
+                      x2={rx - 14}
+                      y2={158 + (idx % 2) * 18}
+                      stroke="#FFFFFF"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      opacity="0.65"
+                    />
+                  ))}
+                </>
+              ) : weatherId === 'misty_dawn' ? (
+                <>
+                  <circle cx="480" cy="216" r="30" fill="#FFE6B8" opacity="0.88" />
+                  <rect x="330" y="198" width="300" height="22" rx="11" fill="#FFFFFF" opacity="0.45" />
+                  <rect x="348" y="226" width="268" height="20" rx="10" fill="#F2EFFC" opacity="0.52" />
+                </>
+              ) : (
+                <>
+                  <circle cx="562" cy="142" r="22" fill="#FFF3B8" opacity="0.92" />
+                  <ellipse cx="410" cy="150" rx="36" ry="14" fill="#FFFFFF" opacity="0.88" />
+                  <ellipse cx="436" cy="144" rx="22" ry="12" fill="#FFFFFF" opacity="0.92" />
+                  <ellipse cx="526" cy="186" rx="28" ry="10" fill="#FFFFFF" opacity="0.75" />
+                </>
+              )}
+            </g>
 
             {/* Window Mullions */}
             <line x1="480" y1="98" x2="480" y2="276" stroke={theme.beamColor} strokeWidth="6" />
@@ -426,6 +474,21 @@ export function TreehouseScene({
             {/* Window Sill */}
             <rect x="314" y="272" width="332" height="16" rx="6" fill={theme.beamColor} />
             <rect x="320" y="274" width="320" height="5" rx="2.5" fill="#FFF3D6" opacity="0.22" />
+
+            {/* Subtle Café Prestige Hanging Signboard (Unlocked at Lv.2 Café, Rep >= 80) */}
+            {hasCafeSign && (
+              <g>
+                <line x1="264" y1="112" x2="264" y2="132" stroke="#6E4927" strokeWidth="2.2" />
+                <line x1="308" y1="112" x2="308" y2="132" stroke="#6E4927" strokeWidth="2.2" />
+                <rect x="250" y="130" width="72" height="32" rx="7" fill="#FFF8EB" stroke="#B57A3D" strokeWidth="2.4" />
+                <text x="286" y="145" textAnchor="middle" fill="#8C5318" fontSize="9.5" fontWeight="800">
+                  STAR CAFE
+                </text>
+                <text x="286" y="156" textAnchor="middle" fill="#1F8A5B" fontSize="8" fontWeight="700">
+                  营业中
+                </text>
+              </g>
+            )}
 
             {/* Soft Diagonal Sunbeam */}
             <polygon points="340,276 620,276 700,470 260,470" fill="url(#thSunBeam)" />
@@ -787,8 +850,37 @@ export function TreehouseScene({
           className="pointer-events-none absolute bottom-[11%] left-[12.5%] z-10 w-[8.2%] max-w-[74px]"
           aria-label={`跟随伙伴宠物：${activePet.name}`}
         >
-          <PetAvatar pet={activePet} size={74} className="h-auto w-full" />
+          <PetAvatar
+            pet={activePet}
+            size={74}
+            stage={getPetStageForXp(rpg.petGrowth?.[activePet.id]?.xp ?? 0)}
+            className="h-auto w-full"
+          />
         </div>
+
+        {/* ── Purified Mist Sprite Fireflies Twinkling Near Window ─────────── */}
+        {(rpg.mistPurification?.purifiedTotal ?? 0) > 0 && (
+          <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden="true">
+            {[
+              { left: '38%', top: '24%', delay: '0s' },
+              { left: '46%', top: '18%', delay: '0.6s' },
+              { left: '54%', top: '26%', delay: '1.1s' },
+              { left: '61%', top: '20%', delay: '0.3s' },
+              { left: '42%', top: '34%', delay: '1.4s' },
+              { left: '58%', top: '33%', delay: '0.9s' },
+              { left: '32%', top: '28%', delay: '1.7s' },
+              { left: '66%', top: '28%', delay: '0.4s' },
+            ]
+              .slice(0, Math.min(8, rpg.mistPurification?.purifiedTotal ?? 0))
+              .map((pos, idx) => (
+                <span
+                  key={idx}
+                  className="animate-float-gentle absolute h-2.5 w-2.5 rounded-full bg-[#FEF08A] shadow-[0_0_12px_4px_rgba(250,204,21,0.75)]"
+                  style={{ left: pos.left, top: pos.top, animationDelay: pos.delay }}
+                />
+              ))}
+          </div>
+        )}
 
         {/* ── Invited Partner Avatar (Right of Tea Table) ──────────────────── */}
         <div className="pointer-events-none absolute bottom-[13%] right-[23.5%] z-10 w-[13.5%] max-w-[126px]">

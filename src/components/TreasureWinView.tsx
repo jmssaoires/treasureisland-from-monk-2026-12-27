@@ -12,15 +12,23 @@ import {
   Wand2,
   Zap,
 } from 'lucide-react';
-import type { CompanionPet, CraftMaterialKey, RewardSummary } from '../types';
+import type { CompanionPet, CraftMaterialKey, PetEvolutionStage, RewardSummary } from '../types';
 import { getBestiarySpecies, getMedalById, RARITY_META } from '../data/rpgData';
 import { CRAFT_MATERIAL_META } from '../data/partyAtelierData';
 import { audioEngine } from '../utils/audio';
 import { PetAvatar, TreasureChestSvg } from './PetAvatar';
+import {
+  ConsumableIcon,
+  EquipmentIcon,
+  MaterialIcon,
+  SCENIC_ART,
+  ScenicBackdropImage,
+} from './GameItemIcon';
 
 interface TreasureWinViewProps {
   reward: RewardSummary;
   activePet: CompanionPet;
+  petStage?: PetEvolutionStage;
   onBackToMap: () => void;
   onEnterBoss?: () => void;
   onOpenCharacter?: () => void;
@@ -31,6 +39,7 @@ interface TreasureWinViewProps {
 export function TreasureWinView({
   reward,
   activePet,
+  petStage = 1,
   onBackToMap,
   onEnterBoss,
   onOpenCharacter,
@@ -53,6 +62,8 @@ export function TreasureWinView({
   const droppedMaterials = (['starRibbon', 'melodyCrystal', 'moonDew'] as CraftMaterialKey[]).filter(
     (k) => (loot?.materials?.[k] ?? 0) > 0
   );
+  const droppedBiscuits =
+    loot?.petBiscuits ?? ((loot?.equipmentTemplates.length ?? 0) > 0 ? 1 : 0);
   const hasLoot =
     Boolean(loot) &&
     ((loot?.equipmentTemplates.length ?? 0) > 0 ||
@@ -61,6 +72,7 @@ export function TreasureWinView({
       (loot?.starScrolls ?? 0) > 0 ||
       (loot?.expCharms ?? 0) > 0 ||
       (loot?.potentialCubes ?? 0) > 0 ||
+      droppedBiscuits > 0 ||
       (loot?.monsterCards?.length ?? 0) > 0 ||
       droppedMaterials.length > 0);
 
@@ -118,9 +130,23 @@ export function TreasureWinView({
           </div>
         )}
 
-        <div className="my-5 flex items-center justify-center gap-4">
-          <PetAvatar pet={activePet} size={82} className="animate-float-slow" />
-          <TreasureChestSvg open={opened} size={130} />
+        <div className="relative my-5 overflow-hidden rounded-2xl border border-[#DCE8DA] bg-gradient-to-b from-[#E9F5EB] to-[#F7FBF5] px-4 py-5">
+          <ScenicBackdropImage
+            src={SCENIC_ART.victoryTreasureGlade}
+            alt="阳光森林宝箱庆典空地"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-55"
+          />
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 55%, rgba(255, 253, 245, 0.32) 0%, rgba(255, 253, 245, 0.72) 100%)',
+            }}
+          />
+          <div className="relative z-10 flex items-center justify-center gap-4">
+            <PetAvatar pet={activePet} stage={petStage} size={82} className="animate-float-slow drop-shadow-xs" />
+            <TreasureChestSvg open={opened} size={130} />
+          </div>
         </div>
 
         {/* Stars */}
@@ -187,48 +213,73 @@ export function TreasureWinView({
                   return (
                     <div
                       key={`${tpl.templateId}_${i}`}
-                      className="rounded-lg border px-3 py-2"
+                      className="rarity-sheen flex items-center gap-3 rounded-xl border px-3 py-2.5"
                       style={{
                         borderColor: meta.borderColor,
                         backgroundColor: meta.softBg,
                       }}
                     >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-bold text-[#1D2E25]">{tpl.name}</span>
-                        <span className="font-semibold" style={{ color: meta.textColor }}>
-                          {meta.label}装备
-                        </span>
+                      <EquipmentIcon template={tpl} size={46} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate font-bold text-[#1D2E25]">{tpl.name}</span>
+                          <span className="shrink-0 font-semibold" style={{ color: meta.textColor }}>
+                            {meta.label}装备
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#586B60]">{tpl.desc}</p>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[#586B60]">{tpl.desc}</p>
                     </div>
                   );
                 })}
               </div>
             )}
 
-            <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-[#4D5F53] tabular-nums">
+            <div className="mt-3 flex flex-wrap gap-2 text-xs font-medium text-[#4D5F53] tabular-nums">
               {loot.starScrolls > 0 && (
-                <span className="font-semibold text-[#B06C14]">
-                  星力强化卷轴 ×{loot.starScrolls}
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#EED79E] bg-[#FFFBF0] px-2.5 py-1 font-semibold text-[#9A6010]">
+                  <ConsumableIcon consumableKey="starScroll" size={24} />
+                  <span>星力强化卷轴 ×{loot.starScrolls}</span>
                 </span>
               )}
               {(loot.potentialCubes ?? 0) > 0 && (
-                <span className="font-semibold text-[#733587]">
-                  奇幻潜能魔方 ×{loot.potentialCubes}
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4BEEB] bg-[#FAF5FF] px-2.5 py-1 font-semibold text-[#733587]">
+                  <ConsumableIcon consumableKey="potentialCube" size={24} />
+                  <span>奇幻潜能魔方 ×{loot.potentialCubes}</span>
                 </span>
               )}
-              {loot.hpPotions > 0 && <span>红莓生命药水 ×{loot.hpPotions}</span>}
-              {loot.mpPotions > 0 && <span>湛蓝魔力药水 ×{loot.mpPotions}</span>}
+              {loot.hpPotions > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0C2BC] bg-[#FFF6F5] px-2.5 py-1 font-semibold text-[#A3362B]">
+                  <ConsumableIcon consumableKey="hpPotion" size={24} />
+                  <span>红莓药水 ×{loot.hpPotions}</span>
+                </span>
+              )}
+              {loot.mpPotions > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#BDD3F2] bg-[#F4F8FF] px-2.5 py-1 font-semibold text-[#315C9E]">
+                  <ConsumableIcon consumableKey="mpPotion" size={24} />
+                  <span>湛蓝药水 ×{loot.mpPotions}</span>
+                </span>
+              )}
               {loot.expCharms > 0 && (
-                <span className="font-semibold text-[#1F8A5B]">
-                  双倍经验枫叶糖 ×{loot.expCharms}
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#B9DEC7] bg-[#F2FBF5] px-2.5 py-1 font-semibold text-[#176E46]">
+                  <ConsumableIcon consumableKey="expCharm" size={24} />
+                  <span>双倍经验糖 ×{loot.expCharms}</span>
+                </span>
+              )}
+              {droppedBiscuits > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0D59E] bg-[#FFF9EC] px-2.5 py-1 font-semibold text-[#9A5B13]">
+                  <ConsumableIcon consumableKey="petBiscuit" size={24} />
+                  <span>星光宠物饼干 ×{droppedBiscuits}</span>
                 </span>
               )}
               {(loot.monsterCards ?? []).map((card) => {
                 const sp = getBestiarySpecies(card.monsterId);
                 return (
-                  <span key={card.monsterId} className="font-semibold text-[#256B7D]">
-                    「{sp ? sp.name : card.monsterId}」图鉴卡 ×{card.count}
+                  <span
+                    key={card.monsterId}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#B8D7DF] bg-[#F2FAFC] px-2.5 py-1 font-semibold text-[#256B7D]"
+                  >
+                    <span>「{sp ? sp.name : card.monsterId}」图鉴卡 ×{card.count}</span>
                   </span>
                 );
               })}
@@ -236,8 +287,15 @@ export function TreasureWinView({
                 const meta = CRAFT_MATERIAL_META[matKey];
                 const cnt = loot.materials?.[matKey] ?? 0;
                 return (
-                  <span key={matKey} className="font-bold" style={{ color: meta.color }}>
-                    工坊原料「{meta.name}」×{cnt}
+                  <span
+                    key={matKey}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-black/8 px-2.5 py-1 font-bold"
+                    style={{ backgroundColor: meta.softBg, color: meta.color }}
+                  >
+                    <MaterialIcon materialKey={matKey} size={24} />
+                    <span>
+                      {meta.name} ×{cnt}
+                    </span>
                   </span>
                 );
               })}

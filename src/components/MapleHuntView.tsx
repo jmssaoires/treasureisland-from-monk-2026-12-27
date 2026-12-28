@@ -31,6 +31,7 @@ import { expRequiredForLevel, rollHuntLoot } from '../utils/rpgEngine';
 import { audioEngine, speakEnglish } from '../utils/audio';
 import { isMeaningConflicting } from '../utils/repoParser';
 import { PRONUNCIATION_POWER_TABLE } from '../utils/speakingApi';
+import { pickMonsterTaunt } from '../data/funGameData';
 import { drawHeroOnCanvas, resolveHeroAppearance } from './HeroPaperDoll';
 import { VoiceChantModal } from './VoiceChantModal';
 
@@ -45,6 +46,7 @@ interface MapleHuntViewProps {
   derived: DerivedStats;
   speechRate: number;
   mode: 'maple_hunt' | 'review';
+  starterWarmup?: boolean;
   paused?: boolean;
   onUseConsumable: (key: ConsumableKey) => void;
   onWrong: (word: VocabEntry) => void;
@@ -57,6 +59,7 @@ interface MapleHuntViewProps {
     wrongCount: number;
     correctKills: number;
     maxCombo: number;
+    feverCoinsEarned?: number;
     loot: LootDropSummary;
     usedExpCharm: boolean;
     mode: 'maple_hunt' | 'review';
@@ -150,6 +153,19 @@ interface Particle {
   r: number;
 }
 
+interface FeverSlime {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  color: string;
+  value: number;
+  isChest: boolean;
+  dead: boolean;
+}
+
 const LOGICAL_W = 920;
 const LOGICAL_H = 500;
 const GROUND_Y = 446;
@@ -205,7 +221,8 @@ function spawnWordMonsters(
   options: VocabEntry[],
   continentOrder: number,
   heroAtk: number,
-  waveIndex: number
+  waveIndex: number,
+  isBeginnerSimple = false
 ): WordMonster[] {
   const slots = [
     { x: 170, y: 332, minX: 90, maxX: 325 },
@@ -219,12 +236,14 @@ function spawnWordMonsters(
     { species: 'piglet' as const, color: '#E594A5' },
     { species: 'golem' as const, color: '#7D8CC4' },
   ];
-  // Every 4th wave spawns a Golden Elite or Mimic Chest target!
-  const isEliteWave = waveIndex > 0 && waveIndex % 4 === 3;
+  // Every 4th wave spawns a Golden Elite or Mimic Chest target (disabled during Lv.1 starter warmup)
+  const isEliteWave = !isBeginnerSimple && waveIndex > 0 && waveIndex % 4 === 3;
   const eliteKind: 'elite_slime' | 'mimic_chest' =
     (waveIndex + continentOrder) % 2 === 0 ? 'elite_slime' : 'mimic_chest';
-  // 1-2 hits depending on crit/skill so flow stays crisp & educational!
-  const baseHp = Math.max(40, Math.round(heroAtk * 1.15));
+  // Lv.1 / starter warmup: 1 crisp tap defeats the right monster for instant joyful feedback!
+  const baseHp = isBeginnerSimple
+    ? Math.max(18, Math.round(heroAtk * 0.92))
+    : Math.max(40, Math.round(heroAtk * 1.15));
 
   return options.map((word, idx) => {
     const s = slots[idx % slots.length];
@@ -233,13 +252,14 @@ function spawnWordMonsters(
     const isTarget = word.word.toLowerCase() === target.word.toLowerCase();
     const elite = isEliteWave && isTarget;
     const hp = elite ? Math.round(baseHp * 1.45) : baseHp;
+    const patrolSpeed = isBeginnerSimple ? 0.58 + (idx % 2) * 0.14 : 0.75 + (idx % 3) * 0.2 + (elite ? 0.2 : 0);
     return {
       id: idx + 1,
       word,
       isTarget,
       x: s.x,
       y: s.y,
-      vx: dir * (0.75 + (idx % 3) * 0.2 + (elite ? 0.2 : 0)),
+      vx: dir * patrolSpeed,
       minX: s.minX,
       maxX: s.maxX,
       hp,
@@ -265,6 +285,7 @@ export function MapleHuntView({
   derived,
   speechRate,
   mode,
+  starterWarmup = false,
   paused = false,
   onUseConsumable,
   onWrong,
@@ -278,6 +299,10 @@ export function MapleHuntView({
   const activeSkill1 = SKILLS[job.skillIds[0]];
   const activeSkill2 = SKILLS[job.skillIds[1]];
   const appearance = useMemo(() => resolveHeroAppearance(rpg), [rpg]);
+  const isBeginnerSimpleMode = Boolean(starterWarmup || rpg.level <= 1);
+  const isPetShiny = Boolean(rpg.shinyPetIds?.includes(activePet.id));
+  const [showFullHotbar, setShowFullHotbar] = useState(false);
+  const [feverSecLeft, setFeverSecLeft] = useState(0);
 
   const queue = useMemo(() => shuffle(words).slice(0, Math.min(words.length, 12)), [words]);
   const optionPool = useMemo(() => (allPool.length >= 4 ? allPool : queue), [allPool, queue]);
@@ -334,6 +359,12 @@ export function MapleHuntView({
   const dmgNumsRef = useRef<DamageNumber[]>([]);
   const lootsRef = useRef<BouncingLoot[]>([]);
   const particlesRef = useRef<Particle[]>([]);
+  const shakeRef = useRef(0);
+  const hitStopRef = useRef(0);
+  const feverTimerRef = useRef(0);
+  const feverSlimesRef = useRef<FeverSlime[]>([]);
+  const feverCoinsRef = useRef(0);
+  const waveAgeFramesRef = useRef(0);
 
   const hpRef = useRef(derived.maxHp);
   const mpRef = useRef(derived.maxMp);
@@ -429,10 +460,12 @@ export function MapleHuntView({
       opts,
       continent.order,
       derived.attackPower,
-      index
+      index,
+      isBeginnerSimpleMode
     );
+    waveAgeFramesRef.current = 0;
     lockedRoundRef.current = false;
-  }, [continent.order, currentWord, derived.attackPower, index, optionPool]);
+  }, [continent.order, currentWord, derived.attackPower, index, isBeginnerSimpleMode, optionPool]);
 
   const spawnBurst = useCallback((x: number, y: number, color: string, count = 14) => {
     for (let i = 0; i < count; i++) {
@@ -561,6 +594,8 @@ export function MapleHuntView({
       if (m.isTarget) {
         m.hp = Math.max(0, m.hp - damage);
         m.hitFlash = 10;
+        shakeRef.current = isCrit ? 6.5 : 3.5;
+        hitStopRef.current = isCrit ? 3 : 2;
         if (isCrit) audioEngine.playCrit();
         else audioEngine.playAttack();
         addDamageNum(
@@ -570,18 +605,17 @@ export function MapleHuntView({
           isCrit ? '#D98218' : '#1F8A5B',
           isCrit
         );
-        spawnBurst(m.x, m.y - 20, isCrit ? '#F4C542' : '#56C285', isCrit ? 18 : 10);
+        spawnBurst(m.x, m.y - 20, isCrit ? '#F4C542' : '#56C285', isCrit ? 22 : 12);
 
         if (m.hp <= 0) {
           m.dead = true;
           lockedRoundRef.current = true;
-          audioEngine.playCorrect();
-          speakEnglish(targetWord.word, speechRate);
-
           comboRef.current += 1;
           maxComboRef.current = Math.max(maxComboRef.current, comboRef.current);
           setCombo(comboRef.current);
           correctKillsRef.current += 1;
+          audioEngine.playComboHit(comboRef.current);
+          speakEnglish(targetWord.word, speechRate);
 
           // Record species card drop for Monster Bestiary!
           const cardDropChance = m.isElite ? 1 : Math.min(0.85, 0.45 + derived.dropRateBonus * 0.45);
@@ -633,9 +667,16 @@ export function MapleHuntView({
             onReviewCorrect(targetWord);
           }
 
+          const shouldTriggerFever =
+            comboRef.current > 0 &&
+            comboRef.current % 3 === 0 &&
+            indexRef.current + 1 < queue.length;
+
           showFeedback(
             'ok',
-            `${m.isElite ? '★ 黄金精英击破！' : '击破'} ${targetWord.word}！+${expGain} EXP · 连击 ×${comboRef.current}`,
+            shouldTriggerFever
+              ? `🔥 ${comboRef.current} 连击达成！即将开启【星光狂热爆金币】！`
+              : `${m.isElite ? '★ 黄金精英击破！' : '击破'} ${targetWord.word}！+${expGain} EXP · 连击 ×${comboRef.current}`,
             1250
           );
 
@@ -668,6 +709,21 @@ export function MapleHuntView({
                 monsterId,
                 count,
               }));
+
+              // Roll Mystery Pet Egg blind-box drop!
+              const droppedEggs: { meadow?: number; starlight?: number; legendary?: number } = {};
+              const dropChance = starterWarmup || stars >= 3 ? 1 : 0.6;
+              if (Math.random() < dropChance) {
+                const r = Math.random();
+                if (continent.order >= 5 && stars >= 3 && r < 0.25) {
+                  droppedEggs.legendary = 1;
+                } else if (continent.order >= 3 && r < 0.5) {
+                  droppedEggs.starlight = 1;
+                } else {
+                  droppedEggs.meadow = 1;
+                }
+              }
+
               const combinedLoot: LootDropSummary = {
                 equipmentTemplates: rolled.equipmentTemplates,
                 hpPotions: lootBagRef.current.hpPotions + rolled.hpPotions,
@@ -676,6 +732,7 @@ export function MapleHuntView({
                 expCharms: 0,
                 potentialCubes: (lootBagRef.current.potentialCubes ?? 0) + (rolled.potentialCubes ?? 0),
                 monsterCards,
+                mysteryEggs: Object.keys(droppedEggs).length > 0 ? droppedEggs : undefined,
               };
               onComplete({
                 starsEarned: stars,
@@ -687,14 +744,44 @@ export function MapleHuntView({
                 loot: combinedLoot,
                 usedExpCharm: useDoubleExp,
                 mode,
+                feverCoinsEarned: feverCoinsRef.current,
               });
+            } else if (shouldTriggerFever) {
+              // Start 7-second Starlight Fever Time: Pure NO-QUIZ bouncing gold slimes & mini chests!
+              monstersRef.current = [];
+              enemySporesRef.current = [];
+              const slimes: FeverSlime[] = [];
+              for (let s = 0; s < 12; s++) {
+                const isChest = s % 4 === 0;
+                slimes.push({
+                  id: `fs-${Date.now()}-${s}`,
+                  x: 80 + Math.random() * (LOGICAL_W - 160),
+                  y: 60 + Math.random() * 140,
+                  vx: (Math.random() > 0.5 ? 1 : -1) * (1.8 + Math.random() * 2.2),
+                  vy: -2 - Math.random() * 4,
+                  r: isChest ? 23 : 20,
+                  value: isChest ? 12 : 6,
+                  kind: isChest ? 'mini_chest' : 'coin_slime',
+                  hue: isChest ? '#F4B427' : s % 2 === 0 ? '#FFE066' : '#7EE081',
+                });
+              }
+              feverSlimesRef.current = slimes;
+              feverTimerRef.current = 420; // 7 seconds at 60fps
+              setFeverSecLeft(7);
+              shakeRef.current = 6;
+              audioEngine.playFeverStart();
+              showFeedback(
+                'ok',
+                `🌟 星光狂热 7 秒！不用答题，狂点或跑过去撞金币史莱姆${isPetShiny ? '（闪光萌宠 +15% 金币！）' : '！'}`,
+                2600
+              );
             } else {
               setIndex((i) => i + 1);
             }
-          }, 760);
+          }, shouldTriggerFever ? 540 : 760);
         }
       } else {
-        // Hit wrong distractor word!
+        // Hit wrong distractor word: goofy cartoon bounce-back & playful monster taunt!
         m.hitFlash = 10;
         comboRef.current = 0;
         setCombo(0);
@@ -703,23 +790,31 @@ export function MapleHuntView({
         missedIdsRef.current.add(targetWord.id);
         onWrong(targetWord);
         speakEnglish(targetWord.word, speechRate);
-        addDamageNum(m.x, m.y, 'MISS!', '#C94A38', false);
+        shakeRef.current = 4.5;
+
+        // Playful cartoon knockback hop
+        playerRef.current.vx = playerRef.current.x < m.x ? -7.2 : 7.2;
+        playerRef.current.vy = -4.6;
+        playerRef.current.grounded = false;
+
+        addDamageNum(m.x, m.y - 12, '略略略~', '#D98218', false);
+        const taunt = pickMonsterTaunt(targetWord.word);
 
         // Potential / Set Bonus mistake guard check!
         if (derived.mistakeGuardChance > 0 && Math.random() < derived.mistakeGuardChance) {
           audioEngine.playShieldBreak();
-          addDamageNum(playerRef.current.x, playerRef.current.y, '词条免伤!', '#D98218', true);
+          addDamageNum(playerRef.current.x, playerRef.current.y, '护盾弹开!', '#D98218', true);
           showFeedback(
             'ok',
-            `装备潜能/套装触发免伤！「${targetWord.meaning}」是 ${targetWord.word}（已入错题本）`,
-            2000
+            `装备触发免伤！${taunt}（已记入悬赏榜，去抓它可赚 2× 复仇金币）`,
+            2300
           );
           return;
         }
 
         damageHero(
-          Math.max(14, Math.round(derived.maxHp * 0.16)),
-          `打错词怪啦！「${targetWord.meaning}」是 ${targetWord.word}（已入错题本）`,
+          Math.max(12, Math.round(derived.maxHp * 0.14)),
+          `${taunt}（已记入悬赏榜，去抓它赚 2× 金币！）`,
           true
         );
       }
@@ -733,6 +828,7 @@ export function MapleHuntView({
       derived.maxHp,
       derived.maxMp,
       derived.mistakeGuardChance,
+      isPetShiny,
       mode,
       onComplete,
       onReviewCorrect,
@@ -743,6 +839,7 @@ export function MapleHuntView({
       spawnBurst,
       spawnMonsterLoot,
       speechRate,
+      starterWarmup,
       useDoubleExp,
     ]
   );
@@ -853,7 +950,7 @@ export function MapleHuntView({
       if (pausedRef.current || gameOverRef.current || lockedRoundRef.current) return;
       const p = playerRef.current;
       if (p.attackCd > 0) return;
-      p.attackCd = 16;
+      p.attackCd = targetMonster ? 10 : 16;
       p.attackAnim = 1;
       audioEngine.playAttack();
 
@@ -1317,10 +1414,19 @@ export function MapleHuntView({
       const pet = petRef.current;
 
       if (!pausedRef.current && !gameOverRef.current) {
-        const left = keysRef.current.has('a') || keysRef.current.has('arrowleft') || touchRef.current.left;
-        const right = keysRef.current.has('d') || keysRef.current.has('arrowright') || touchRef.current.right;
-        const up = keysRef.current.has('w') || keysRef.current.has('arrowup') || touchRef.current.up;
-        const down = keysRef.current.has('s') || keysRef.current.has('arrowdown') || touchRef.current.down;
+        if (shakeRef.current > 0) {
+          shakeRef.current = Math.max(0, shakeRef.current * 0.82 - 0.12);
+        }
+        if (hitStopRef.current > 0) {
+          hitStopRef.current -= 1;
+        } else {
+          if (!lockedRoundRef.current && feverTimerRef.current <= 0) {
+            waveAgeFramesRef.current += 1;
+          }
+          const left = keysRef.current.has('a') || keysRef.current.has('arrowleft') || touchRef.current.left;
+          const right = keysRef.current.has('d') || keysRef.current.has('arrowright') || touchRef.current.right;
+          const up = keysRef.current.has('w') || keysRef.current.has('arrowup') || touchRef.current.up;
+          const down = keysRef.current.has('s') || keysRef.current.has('arrowdown') || touchRef.current.down;
 
         const nearRope = ROPES.find(
           (r) => Math.abs(p.x - r.x) < 20 && p.y >= r.topY - 6 && p.y <= r.bottomY + 6
@@ -1554,19 +1660,88 @@ export function MapleHuntView({
           }
         }
         lootsRef.current = lootsRef.current.filter((l) => !l.collected);
+
+        // Starlight Fever Time bouncing gold slimes & mini chests!
+        if (feverTimerRef.current > 0) {
+          const prevSec = Math.ceil(feverTimerRef.current / 60);
+          feverTimerRef.current -= 1;
+          const nextSec = Math.ceil(feverTimerRef.current / 60);
+          if (nextSec !== prevSec) {
+            setFeverSecLeft(nextSec);
+          }
+
+          const remainingSlimes: FeverSlime[] = [];
+          for (const sl of feverSlimesRef.current) {
+            sl.vy = Math.min(8.5, sl.vy + 0.28);
+            sl.x += sl.vx;
+            sl.y += sl.vy;
+            if (sl.x < 34 || sl.x > LOGICAL_W - 34) {
+              sl.x = Math.max(34, Math.min(LOGICAL_W - 34, sl.x));
+              sl.vx *= -1;
+            }
+            if (sl.y > GROUND_Y - sl.r) {
+              sl.y = GROUND_Y - sl.r;
+              sl.vy = -(5.5 + Math.random() * 4.5);
+            }
+            const hitHero = Math.hypot(p.x - sl.x, p.y - 20 - sl.y) < sl.r + 28;
+            const hitPet = Math.hypot(pet.x - sl.x, pet.y - 12 - sl.y) < sl.r + 22;
+            if (hitHero || hitPet) {
+              const gain = Math.round(sl.value * (isPetShiny ? 1.15 : 1));
+              coinsEarnedRef.current += gain;
+              feverCoinsRef.current += gain;
+              setCoinsEarned(coinsEarnedRef.current);
+              audioEngine.playCoin();
+              spawnBurst(sl.x, sl.y, sl.hue, 12);
+              addDamageNum(sl.x, sl.y - 12, `+${gain} 金币!`, '#D98218', sl.kind === 'mini_chest');
+              continue;
+            }
+            remainingSlimes.push(sl);
+          }
+          if (remainingSlimes.length < 5 && feverTimerRef.current > 55) {
+            for (let k = 0; k < 4; k++) {
+              const isChest = Math.random() < 0.28;
+              remainingSlimes.push({
+                id: `fs-r-${now}-${k}-${Math.random()}`,
+                x: 70 + Math.random() * (LOGICAL_W - 140),
+                y: 44 + Math.random() * 60,
+                vx: (Math.random() > 0.5 ? 1 : -1) * (2 + Math.random() * 2),
+                vy: -2.5,
+                r: isChest ? 23 : 20,
+                value: isChest ? 12 : 6,
+                kind: isChest ? 'mini_chest' : 'coin_slime',
+                hue: isChest ? '#F4B427' : k % 2 === 0 ? '#FFE066' : '#7EE081',
+              });
+            }
+          }
+          feverSlimesRef.current = remainingSlimes;
+
+          if (feverTimerRef.current <= 0) {
+            feverSlimesRef.current = [];
+            setFeverSecLeft(0);
+            showFeedback('ok', '🌟 星光狂热结束！满载金币继续冒险！', 1400);
+            setIndex((i) => i + 1);
+          }
+        }
+        }
       }
 
       /* ── Render Multi-Layer Parallax MapleStory World ───────────────────── */
       ctx.save();
       ctx.scale(dpr, dpr);
+      if (shakeRef.current > 0.35) {
+        const sx = (Math.random() - 0.5) * shakeRef.current * 2;
+        const sy = (Math.random() - 0.5) * shakeRef.current * 2;
+        ctx.translate(sx, sy);
+      }
 
       const camParallax = (p.x - LOGICAL_W / 2) * 0.08;
+      const inFever = feverTimerRef.current > 0;
 
-      // Layer 1: Sky gradient
+      // Layer 1: Sky gradient (turns golden starlight during Fever Time!)
       const skyGrad = ctx.createLinearGradient(0, 0, 0, LOGICAL_H);
-      skyGrad.addColorStop(0, '#CFE8F2');
-      skyGrad.addColorStop(0.65, continent.softBg);
-      skyGrad.addColorStop(1, '#E9F2E4');
+      skyGrad.addColorStop(0, inFever ? '#FFE59E' : '#CFE8F2');
+      skyGrad.addColorStop(0.65, inFever ? '#FFF3CC' : continent.softBg);
+      skyGrad.addColorStop(1, inFever ? '#FDE8B8' : '#E9F2E4');
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
@@ -1867,10 +2042,61 @@ export function MapleHuntView({
         ctx.restore();
       }
 
-      // Draw Companion Auto-Loot Pet
+      // Draw Fever Time Bouncing Coin Slimes & Mini Chests!
+      for (const sl of feverSlimesRef.current) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 214, 79, 0.35)';
+        ctx.beginPath();
+        ctx.arc(sl.x, sl.y, sl.r + 7, 0, Math.PI * 2);
+        ctx.fill();
+        if (sl.kind === 'mini_chest') {
+          ctx.fillStyle = '#C97B2B';
+          ctx.strokeStyle = '#6B3B0C';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.roundRect(sl.x - 18, sl.y - 14, 36, 28, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#FFE066';
+          ctx.fillRect(sl.x - 18, sl.y - 3, 36, 6);
+          ctx.beginPath();
+          ctx.arc(sl.x, sl.y, 5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = sl.hue;
+          ctx.strokeStyle = '#A66D0D';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(sl.x, sl.y, sl.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#3B2809';
+          ctx.beginPath();
+          ctx.arc(sl.x - 6, sl.y - 2, 2.5, 0, Math.PI * 2);
+          ctx.arc(sl.x + 6, sl.y - 2, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 11px "Outfit", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('★', sl.x, sl.y + 10);
+        }
+        ctx.restore();
+      }
+
+      // Draw Companion Auto-Loot Pet (+ Shiny Prism Ring + Active Hint Bubble!)
       const petBob = Math.sin(now * 0.009) * 3;
+      if (isPetShiny) {
+        ctx.save();
+        ctx.strokeStyle = '#F7C948';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(pet.x, pet.y - 12 + petBob, 17, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.fillStyle = activePet.primaryColor;
-      ctx.strokeStyle = activePet.accentColor;
+      ctx.strokeStyle = isPetShiny ? '#D99B26' : activePet.accentColor;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(pet.x, pet.y - 12 + petBob, 12, 0, Math.PI * 2);
@@ -1881,6 +2107,34 @@ export function MapleHuntView({
       ctx.arc(pet.x - 3.5, pet.y - 14 + petBob, 2.2, 0, Math.PI * 2);
       ctx.arc(pet.x + 3.5, pet.y - 14 + petBob, 2.2, 0, Math.PI * 2);
       ctx.fill();
+
+      // Companion Pet Active Hint Bubble after ~4.5s on a word!
+      if (
+        waveAgeFramesRef.current >= 270 &&
+        feverTimerRef.current <= 0 &&
+        !lockedRoundRef.current &&
+        currentWordRef.current
+      ) {
+        const hintLetter = currentWordRef.current.word.slice(0, 2);
+        const bubbleText = `💡 开头是 "${hintLetter}..."`;
+        ctx.save();
+        ctx.font = '700 12px "Outfit", sans-serif';
+        const tw = ctx.measureText(bubbleText).width;
+        const bw = tw + 18;
+        const bx = Math.max(12, Math.min(LOGICAL_W - bw - 12, pet.x - bw / 2));
+        const by = Math.max(16, pet.y - 54 + petBob);
+        ctx.fillStyle = 'rgba(255, 251, 235, 0.96)';
+        ctx.strokeStyle = '#D99B26';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, 24, 9);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#8F5B0B';
+        ctx.textAlign = 'center';
+        ctx.fillText(bubbleText, bx + bw / 2, by + 16);
+        ctx.restore();
+      }
 
       // Draw Live Paper-Doll Hero! (Translucent when Thief Dark Sight stealth is active)
       ctx.save();
@@ -2008,21 +2262,63 @@ export function MapleHuntView({
     damageHero,
     derived.maxHp,
     derived.moveSpeed,
+    isPetShiny,
+    showFeedback,
+    spawnBurst,
   ]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (pausedRef.current || gameOverRef.current || lockedRoundRef.current) return;
+    if (pausedRef.current || gameOverRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const mx = ((e.clientX - rect.left) * LOGICAL_W) / rect.width;
     const my = ((e.clientY - rect.top) * LOGICAL_H) / rect.height;
 
-    // Click directly on a monster or its English nameplate to launch targeted strike!
-    for (const m of monstersRef.current) {
-      if (m.dead) continue;
-      if (Math.abs(mx - m.x) <= 105 && my >= m.y - 90 && my <= m.y + 18) {
-        fireAttack(m);
+    // During Starlight Fever Time: tap ANY bouncing Coin Slime or Mini Chest to pop it for instant gold!
+    if (feverTimerRef.current > 0) {
+      let popped = false;
+      const nextSlimes: FeverSlime[] = [];
+      for (const sl of feverSlimesRef.current) {
+        if (!popped && Math.hypot(mx - sl.x, my - sl.y) <= sl.r + 38) {
+          popped = true;
+          const gain = Math.round(sl.value * (isPetShiny ? 1.15 : 1));
+          coinsEarnedRef.current += gain;
+          feverCoinsRef.current += gain;
+          setCoinsEarned(coinsEarnedRef.current);
+          shakeRef.current = 3.5;
+          audioEngine.playCoin();
+          spawnBurst(sl.x, sl.y, sl.hue, 16);
+          addDamageNum(sl.x, sl.y - 12, `+${gain} 金币!`, '#D98218', sl.kind === 'mini_chest');
+          continue;
+        }
+        nextSlimes.push(sl);
+      }
+      if (popped) {
+        feverSlimesRef.current = nextSlimes;
         return;
       }
+      playerRef.current.facing = mx >= playerRef.current.x ? 1 : -1;
+      if (my < playerRef.current.y - 45) triggerJump();
+      return;
+    }
+
+    if (lockedRoundRef.current) return;
+
+    // Click directly on a monster or its overhead English word badge (pick closest if overlapping)
+    let bestMonster: WordMonster | null = null;
+    let bestDist = Infinity;
+    for (const m of monstersRef.current) {
+      if (m.dead) continue;
+      if (Math.abs(mx - m.x) <= 116 && my >= m.y - 108 && my <= m.y + 24) {
+        const dist = Math.hypot(mx - m.x, my - (m.y - 34));
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestMonster = m;
+        }
+      }
+    }
+    if (bestMonster) {
+      fireAttack(bestMonster);
+      return;
     }
     // Otherwise hop toward clicked horizontal direction
     playerRef.current.facing = mx >= playerRef.current.x ? 1 : -1;
@@ -2106,6 +2402,13 @@ export function MapleHuntView({
     setCd1(0);
     setCd2(0);
     setMobCd(0);
+    feverTimerRef.current = 0;
+    feverSlimesRef.current = [];
+    feverCoinsRef.current = 0;
+    shakeRef.current = 0;
+    hitStopRef.current = 0;
+    waveAgeFramesRef.current = 0;
+    setFeverSecLeft(0);
     setIndex(0);
     setFeedback(null);
     setGameOver(false);
@@ -2115,7 +2418,8 @@ export function MapleHuntView({
         buildOptions(queue[0], optionPool),
         continent.order,
         derived.attackPower,
-        0
+        0,
+        isBeginnerSimpleMode
       );
     }
   };
@@ -2181,25 +2485,42 @@ export function MapleHuntView({
         </div>
       </div>
 
-      {/* Target Meaning Banner */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6C58E] bg-[#FDF6E7] px-5 py-3">
-        <div>
-          <span className="text-xs font-medium text-[#8F6412]">
-            {shieldActive
-              ? '圣盾激活中 · 跳台走位或点击目标词怪释放攻击'
-              : '找出头顶对应英文词条的巡逻词怪，走位出招或直接点击击破'}
-          </span>
-          <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
-            <span className="font-display text-xl font-bold text-[#1D2E25] sm:text-2xl">
-              {currentWord.meaning}
+      {/* Target Meaning Banner (or Golden Starlight Fever Time Banner!) */}
+      {feverSecLeft > 0 ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-[#E8AE2C] bg-[#FFF4C2] px-5 py-3 shadow-xs">
+          <div>
+            <span className="text-xs font-extrabold text-[#9A5B06]">
+              🌟 连击达成！星光狂热 FEVER TIME（无需答题 · 纯爽爆金币）
             </span>
-            {currentWord.pos && (
-              <span className="text-xs font-medium text-[#586B60]">{currentWord.pos}</span>
-            )}
+            <div className="mt-0.5 font-display text-lg font-extrabold text-[#7A4400] sm:text-xl">
+              狂点画面里的金币史莱姆和小宝箱，或者跑过去撞碎它们！
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#D98218] px-4 py-2 text-base font-extrabold text-white tabular-nums whitespace-nowrap shrink-0">
+            剩余 {feverSecLeft} 秒
           </div>
         </div>
+      ) : (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6C58E] bg-[#FDF6E7] px-5 py-3">
+          <div>
+            <span className="text-xs font-semibold text-[#8F6412]">
+              {isBeginnerSimpleMode
+                ? '小提示：直接点画面里头顶对应英文的词怪，一击就能打倒它！'
+                : shieldActive
+                ? '圣盾激活中 · 跳台走位或点击目标词怪释放攻击'
+                : '找出头顶对应英文词条的巡逻词怪，走位出招或直接点击击破（3连击触发星光狂热爆金币！）'}
+            </span>
+            <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
+              <span className="font-display text-xl font-bold text-[#1D2E25] sm:text-2xl">
+                {currentWord.meaning}
+              </span>
+              {currentWord.pos && (
+                <span className="text-xs font-medium text-[#586B60]">{currentWord.pos}</span>
+              )}
+            </div>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => speakEnglish(currentWord.word, speechRate)}
@@ -2217,8 +2538,9 @@ export function MapleHuntView({
             <Mic className="h-4 w-4" />
             <span>AI 声纹吟唱 [V]</span>
           </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 2D Multi-Layer Parallax Canvas */}
       <div className="relative overflow-hidden rounded-2xl border-2 border-[#B9CBB7] bg-[#CFE8F2] shadow-sm">
@@ -2243,9 +2565,9 @@ export function MapleHuntView({
         {gameOver && (
           <div className="absolute inset-0 flex items-center justify-center bg-[#1D2E25]/55 p-4">
             <div className="animate-pop-in w-full max-w-sm rounded-2xl border border-[#D7E2D6] bg-white p-6 text-center shadow-lg">
-              <h3 className="font-display text-2xl font-bold text-[#1D2E25]">生命值归零啦</h3>
+              <h3 className="font-display text-2xl font-bold text-[#1D2E25]">暂时撤退回营地啦</h3>
               <p className="mt-2 text-sm text-[#586B60] tabular-nums">
-                本轮答错 {wrongCount} 次，相关词汇已收入错题本。可补充药水或强化装备后再来挑战！
+                本轮遇到 {wrongCount} 只捣蛋词怪，已记入通缉悬赏榜。补瓶药水或回悬赏榜反击赚双倍金币吧！
               </p>
               <div className="mt-5 flex gap-3">
                 <button
@@ -2269,111 +2591,152 @@ export function MapleHuntView({
         )}
       </div>
 
-      {/* MapleStory Skill & Potion Hotbar */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D7E2D6] bg-white px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => fireAttack()}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#176F48] whitespace-nowrap shrink-0"
-          >
-            <Swords className="h-4 w-4" />
-            <span>普攻 [J]</span>
-          </button>
-
-          {activeSkill1 && (
-            <button
-              type="button"
-              disabled={cd1 > 0 || mp < activeSkill1.mpCost}
-              onClick={castSkill1}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#D7E2D6] bg-[#F8FAF7] px-3.5 py-2 text-xs font-semibold text-[#1D2E25] transition-colors hover:border-[#1F8A5B] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
-            >
-              <Sparkles className="h-4 w-4" style={{ color: activeSkill1.color }} />
-              <span>
-                {activeSkill1.name} [K] {cd1 > 0 ? `${cd1.toFixed(0)}s` : `${activeSkill1.mpCost}MP`}
-              </span>
-            </button>
-          )}
-
-          {activeSkill2 && (
-            <button
-              type="button"
-              disabled={cd2 > 0 || mp < activeSkill2.mpCost}
-              onClick={castSkill2}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#D7E2D6] bg-[#F8FAF7] px-3.5 py-2 text-xs font-semibold text-[#1D2E25] transition-colors hover:border-[#D98218] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
-            >
-              <Zap className="h-4 w-4" style={{ color: activeSkill2.color }} />
-              <span>
-                {activeSkill2.name} [L] {cd2 > 0 ? `${cd2.toFixed(0)}s` : `${activeSkill2.mpCost}MP`}
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            disabled={mobCd > 0}
-            onClick={triggerMobility}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#D7E2D6] bg-[#F8FAF7] px-3.5 py-2 text-xs font-semibold text-[#1D2E25] transition-colors hover:border-[#2B7CB8] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
-          >
-            <Wind className="h-4 w-4" style={{ color: mobility.color }} />
-            <span>
-              {mobility.name} [Shift] {mobCd > 0 ? `${mobCd.toFixed(1)}s` : ''}
+      {/* MapleStory Skill & Potion Hotbar (Simplified for Lv.1 newcomers; full RPG hotbar from Lv.2+ or toggle) */}
+      {isBeginnerSimpleMode && !showFullHotbar ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D7E2D6] bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-[#1F8A5B]">
+              直接点画面里的正确英文词怪即可施法锁敌！
             </span>
-          </button>
-
+            <button
+              type="button"
+              onClick={() => fireAttack()}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#176F48] whitespace-nowrap shrink-0"
+            >
+              <Swords className="h-4 w-4" />
+              <span>普攻 [J]</span>
+            </button>
+            <button
+              type="button"
+              onClick={openVoiceChant}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E6B85C] bg-[#FFF8E4] px-3.5 py-2 text-xs font-bold text-[#9A6512] transition-colors hover:bg-[#FCEEC5] whitespace-nowrap shrink-0"
+            >
+              <Mic className="h-4 w-4 text-[#D98218]" />
+              <span>读单词放大招 [V]</span>
+            </button>
+          </div>
           <button
             type="button"
-            onClick={openVoiceChant}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E6B85C] bg-[#FFF8E4] px-3.5 py-2 text-xs font-bold text-[#9A6512] transition-colors hover:bg-[#FCEEC5] whitespace-nowrap shrink-0"
+            onClick={() => setShowFullHotbar(true)}
+            className="min-h-[40px] rounded-xl border border-[#D7E2D6] bg-[#F8FAF7] px-3 py-1.5 text-xs font-semibold text-[#586B60] transition-colors hover:border-[#1F8A5B] hover:text-[#1D2E25] whitespace-nowrap shrink-0"
           >
-            <Mic className="h-4 w-4 text-[#D98218]" />
-            <span>声纹大招 [V]</span>
+            展开更多技能与药水
           </button>
         </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D7E2D6] bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => fireAttack()}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#176F48] whitespace-nowrap shrink-0"
+            >
+              <Swords className="h-4 w-4" />
+              <span>普攻 [J]</span>
+            </button>
 
-        <div className="flex flex-wrap items-center gap-2 tabular-nums">
-          <button
-            type="button"
-            disabled={rpg.consumables.hpPotion <= 0}
-            onClick={() => usePotion('hpPotion')}
-            className="flex min-h-[44px] items-center gap-1 rounded-xl border border-[#F0C8C2] bg-[#FCEAE7] px-3 py-2 text-xs font-semibold text-[#9A2F20] hover:bg-[#F9D9D3] disabled:opacity-45 whitespace-nowrap shrink-0"
-          >
-            <FlaskConical className="h-3.5 w-3.5" />
-            <span>红药 [1] ×{rpg.consumables.hpPotion}</span>
-          </button>
-          <button
-            type="button"
-            disabled={rpg.consumables.mpPotion <= 0}
-            onClick={() => usePotion('mpPotion')}
-            className="flex min-h-[44px] items-center gap-1 rounded-xl border border-[#C6CEEB] bg-[#EEF0FB] px-3 py-2 text-xs font-semibold text-[#3B4894] hover:bg-[#DFE4FA] disabled:opacity-45 whitespace-nowrap shrink-0"
-          >
-            <FlaskConical className="h-3.5 w-3.5" />
-            <span>蓝药 [2] ×{rpg.consumables.mpPotion}</span>
-          </button>
-          <button
-            type="button"
-            disabled={rpg.consumables.shieldScroll <= 0 || shieldActive}
-            onClick={() => usePotion('shieldScroll')}
-            className="flex min-h-[44px] items-center gap-1 rounded-xl border border-[#E6C58E] bg-[#FDF6E7] px-3 py-2 text-xs font-semibold text-[#9A6512] hover:bg-[#FAEBCC] disabled:opacity-45 whitespace-nowrap shrink-0"
-          >
-            <Shield className="h-3.5 w-3.5" />
-            <span>护盾 [3] ×{rpg.consumables.shieldScroll}</span>
-          </button>
+            {activeSkill1 && (
+              <button
+                type="button"
+                disabled={cd1 > 0 || mp < activeSkill1.mpCost}
+                onClick={castSkill1}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#D7E2D6] bg-[#F8FAF7] px-3.5 py-2 text-xs font-semibold text-[#1D2E25] transition-colors hover:border-[#1F8A5B] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
+              >
+                <Sparkles className="h-4 w-4" style={{ color: activeSkill1.color }} />
+                <span>
+                  {activeSkill1.name} [K] {cd1 > 0 ? `${cd1.toFixed(0)}s` : `${activeSkill1.mpCost}MP`}
+                </span>
+              </button>
+            )}
+
+            {activeSkill2 && (
+              <button
+                type="button"
+                disabled={cd2 > 0 || mp < activeSkill2.mpCost}
+                onClick={castSkill2}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#D7E2D6] bg-[#F8FAF7] px-3.5 py-2 text-xs font-semibold text-[#1D2E25] transition-colors hover:border-[#D98218] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
+              >
+                <Zap className="h-4 w-4" style={{ color: activeSkill2.color }} />
+                <span>
+                  {activeSkill2.name} [L] {cd2 > 0 ? `${cd2.toFixed(0)}s` : `${activeSkill2.mpCost}MP`}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={mobCd > 0}
+              onClick={triggerMobility}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#D7E2D6] bg-[#F8FAF7] px-3.5 py-2 text-xs font-semibold text-[#1D2E25] transition-colors hover:border-[#2B7CB8] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
+            >
+              <Wind className="h-4 w-4" style={{ color: mobility.color }} />
+              <span>
+                {mobility.name} [Shift] {mobCd > 0 ? `${mobCd.toFixed(1)}s` : ''}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openVoiceChant}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E6B85C] bg-[#FFF8E4] px-3.5 py-2 text-xs font-bold text-[#9A6512] transition-colors hover:bg-[#FCEEC5] whitespace-nowrap shrink-0"
+            >
+              <Mic className="h-4 w-4 text-[#D98218]" />
+              <span>声纹大招 [V]</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 tabular-nums">
+            <button
+              type="button"
+              disabled={rpg.consumables.hpPotion <= 0}
+              onClick={() => usePotion('hpPotion')}
+              className="flex min-h-[44px] items-center gap-1 rounded-xl border border-[#F0C8C2] bg-[#FCEAE7] px-3 py-2 text-xs font-semibold text-[#9A2F20] hover:bg-[#F9D9D3] disabled:opacity-45 whitespace-nowrap shrink-0"
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
+              <span>红药 [1] ×{rpg.consumables.hpPotion}</span>
+            </button>
+            <button
+              type="button"
+              disabled={rpg.consumables.mpPotion <= 0}
+              onClick={() => usePotion('mpPotion')}
+              className="flex min-h-[44px] items-center gap-1 rounded-xl border border-[#C6CEEB] bg-[#EEF0FB] px-3 py-2 text-xs font-semibold text-[#3B4894] hover:bg-[#DFE4FA] disabled:opacity-45 whitespace-nowrap shrink-0"
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
+              <span>蓝药 [2] ×{rpg.consumables.mpPotion}</span>
+            </button>
+            <button
+              type="button"
+              disabled={rpg.consumables.shieldScroll <= 0 || shieldActive}
+              onClick={() => usePotion('shieldScroll')}
+              className="flex min-h-[44px] items-center gap-1 rounded-xl border border-[#E6C58E] bg-[#FDF6E7] px-3 py-2 text-xs font-semibold text-[#9A6512] hover:bg-[#FAEBCC] disabled:opacity-45 whitespace-nowrap shrink-0"
+            >
+              <Shield className="h-3.5 w-3.5" />
+              <span>护盾 [3] ×{rpg.consumables.shieldScroll}</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Controls Hint + Mobile Touch Controls (>= 44px) */}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-[#586B60]">
-          操作：<strong className="text-[#1D2E25]">A/D 或 ←/→</strong> 跑动 ·{' '}
-          <strong className="text-[#1D2E25]">Space/W</strong> 跳跃与二段跳 ·{' '}
-          <strong className="text-[#1D2E25]">S+Space</strong> 下跳平台 · 绳索处{' '}
-          <strong className="text-[#1D2E25]">W/S</strong> 攀爬 ·{' '}
-          <strong className="text-[#1D2E25]">J/K/L</strong> 或直接点击词怪攻击 ·{' '}
-          <strong className="text-[#9A6512]">V</strong> 呼出 AI 声纹吟唱
-        </p>
+        {isBeginnerSimpleMode && !showFullHotbar ? (
+          <p className="text-xs text-[#586B60]">
+            玩法小贴士：<strong className="text-[#1D2E25]">直接点击画面里的词怪</strong>即可自动锁敌攻击 · 也可以用{' '}
+            <strong className="text-[#1D2E25]">方向键 / A D</strong> 跑动、
+            <strong className="text-[#1D2E25]">空格</strong> 跳跃（升到 Lv.2 后自动展开完整技能栏）
+          </p>
+        ) : (
+          <p className="text-xs text-[#586B60]">
+            操作：<strong className="text-[#1D2E25]">A/D 或 ←/→</strong> 跑动 ·{' '}
+            <strong className="text-[#1D2E25]">Space/W</strong> 跳跃与二段跳 ·{' '}
+            <strong className="text-[#1D2E25]">S+Space</strong> 下跳平台 · 绳索处{' '}
+            <strong className="text-[#1D2E25]">W/S</strong> 攀爬 ·{' '}
+            <strong className="text-[#1D2E25]">J/K/L</strong> 或直接点击词怪攻击 ·{' '}
+            <strong className="text-[#9A6512]">V</strong> 呼出 AI 声纹吟唱
+          </p>
+        )}
 
-        <div className="flex items-center gap-1.5 md:hidden">
+        <div className="flex touch-none select-none items-center gap-1.5 md:hidden">
           {[
             { icon: ArrowLeft, key: 'left' as const, label: '左' },
             { icon: ArrowUp, key: 'up' as const, label: '爬上' },
@@ -2384,21 +2747,37 @@ export function MapleHuntView({
               key={label}
               type="button"
               aria-label={label}
-              onPointerDown={() => (touchRef.current[key] = true)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                touchRef.current[key] = true;
+              }}
               onPointerUp={() => (touchRef.current[key] = false)}
               onPointerLeave={() => (touchRef.current[key] = false)}
               onPointerCancel={() => (touchRef.current[key] = false)}
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#D7E2D6] bg-white text-[#1D2E25] active:bg-[#E4ECE2]"
+              className="flex h-12 w-12 touch-none select-none items-center justify-center rounded-xl border border-[#D7E2D6] bg-white text-[#1D2E25] transition-transform active:scale-95 active:bg-[#E4ECE2]"
             >
               <Icon className="h-5 w-5" />
             </button>
           ))}
           <button
             type="button"
-            onPointerDown={triggerJump}
-            className="flex h-11 items-center justify-center rounded-xl bg-[#D98218] px-4 text-xs font-bold text-white active:bg-[#BD6E10]"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              triggerJump();
+            }}
+            className="flex h-12 touch-none select-none items-center justify-center rounded-xl bg-[#D98218] px-4 text-xs font-extrabold text-white transition-transform active:scale-95 active:bg-[#BD6E10]"
           >
             跳跃
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              fireAttack();
+            }}
+            className="flex h-12 touch-none select-none items-center justify-center rounded-xl bg-[#1F8A5B] px-4 text-xs font-extrabold text-white transition-transform active:scale-95 active:bg-[#176F48]"
+          >
+            攻击
           </button>
         </div>
       </div>

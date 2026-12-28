@@ -1,12 +1,14 @@
-import type { CompanionPet } from '../types';
+import type { CompanionPet, PetEvolutionStage } from '../types';
 
 interface PetAvatarProps {
   pet: CompanionPet;
   size?: number;
   className?: string;
+  stage?: PetEvolutionStage;
+  shiny?: boolean;
 }
 
-export function PetAvatar({ pet, size = 72, className = '' }: PetAvatarProps) {
+export function PetAvatar({ pet, size = 72, className = '', stage = 1, shiny = false }: PetAvatarProps) {
   const { primaryColor: p, secondaryColor: s, accentColor: a, species } = pet;
   return (
     <svg
@@ -16,8 +18,56 @@ export function PetAvatar({ pet, size = 72, className = '' }: PetAvatarProps) {
       fill="none"
       className={className}
       role="img"
-      aria-label={`${pet.name} ${pet.title}`}
+      aria-label={`${shiny ? '闪光异色 ' : ''}${pet.name} ${pet.title}`}
     >
+      {/* Shiny Prism Rainbow Aura */}
+      {shiny && (
+        <g>
+          <circle cx="48" cy="50" r="42" fill="#FFF2A8" opacity="0.28" />
+          <circle
+            cx="48"
+            cy="50"
+            r="41"
+            fill="none"
+            stroke="#F2B830"
+            strokeWidth="2.2"
+            strokeDasharray="6 4"
+          />
+          <polygon points="14,22 16,27 21,29 16,31 14,36 12,31 7,29 12,27" fill="#F4C430" />
+          <polygon points="82,20 83.5,24 87.5,25.5 83.5,27 82,31 80.5,27 76.5,25.5 80.5,24" fill="#F285B8" />
+          <polygon points="80,68 81.5,71.5 85,73 81.5,74.5 80,78 78.5,74.5 75,73 78.5,71.5" fill="#68C5F2" />
+        </g>
+      )}
+      {/* Stage 2 & Stage 3 Evolution Aura & Wings (behind body) */}
+      {stage >= 2 && (
+        <g>
+          <circle
+            cx="48"
+            cy="50"
+            r={stage === 3 ? 38 : 31}
+            fill={stage === 3 ? '#FCE08B' : p}
+            opacity={stage === 3 ? 0.24 : 0.13}
+          />
+          {stage === 3 && (
+            <>
+              <path
+                d="M25 52 C8 43, 6 28, 17 28 C22 28, 27 35, 30 43 C19 40, 14 47, 20 55 C16 58, 18 65, 28 60 Z"
+                fill="#FFF8DF"
+                stroke="#E0A52B"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M71 52 C88 43, 90 28, 79 28 C74 28, 69 35, 66 43 C77 40, 82 47, 76 55 C80 58, 78 65, 68 60 Z"
+                fill="#FFF8DF"
+                stroke="#E0A52B"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+            </>
+          )}
+        </g>
+      )}
       {/* Soft ground shadow */}
       <ellipse cx="48" cy="84" rx="24" ry="6" fill="rgba(29,46,37,0.12)" />
 
@@ -140,6 +190,54 @@ export function PetAvatar({ pet, size = 72, className = '' }: PetAvatarProps) {
           <path d="M44 54 Q48 58 52 54" stroke={a} strokeWidth="2" strokeLinecap="round" />
           <polygon points="48,18 51,25 48,30 45,25" fill="#FFF3C4" stroke={a} strokeWidth="1.5" />
         </>
+      )}
+
+      {/* Stage 2 Foreground: Golden Star Neck Ribbon */}
+      {stage >= 2 && (
+        <g>
+          <path
+            d="M36 62 Q48 68 60 62"
+            stroke="#E5A22E"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            fill="none"
+          />
+          <polygon
+            points="48,60 50,64.2 54.6,64.8 51.2,67.8 52,72.2 48,70 44,72.2 44.8,67.8 41.4,64.8 46,64.2"
+            fill="#FFE17D"
+            stroke="#A86812"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+        </g>
+      )}
+
+      {/* Stage 3 Foreground: Radiant Halo, Mini Starlight Crown & Floating Sparkles */}
+      {stage === 3 && (
+        <g>
+          <ellipse
+            cx="48"
+            cy="11"
+            rx="16"
+            ry="3.6"
+            fill="none"
+            stroke="#F5C443"
+            strokeWidth="2.4"
+            opacity="0.92"
+          />
+          <path
+            d="M39 22 L42 13 L48 18 L54 13 L57 22 Z"
+            fill="#F9D56E"
+            stroke="#A36610"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+          <circle cx="48" cy="18.5" r="1.8" fill="#E86588" />
+          <circle cx="17" cy="22" r="2.2" fill="#FFE078" />
+          <circle cx="79" cy="22" r="2" fill="#FFE078" />
+          <circle cx="15" cy="70" r="1.8" fill="#F9B5CE" />
+          <circle cx="81" cy="68" r="1.8" fill="#9EE6F5" />
+        </g>
       )}
     </svg>
   );

@@ -572,7 +572,7 @@ export function PartyQuestView({
       );
       return { target, mode, options };
     },
-    []
+    [globalWordPool]
   );
 
   const startPartyQuest = () => {
@@ -764,8 +764,9 @@ export function PartyQuestView({
   }, [buildNextBossQuestion, pqWordPool, selectedPq, speakCompanionLine, voiceBuff]);
 
   const handleVoiceGateResult = (res: PronunciationEvalResult) => {
+    if (gateBroken) return;
     onPronunciationEval(res);
-    setVoiceGrade(res.grade);
+    setVoiceGrade((prev) => (res.grade !== 'C' || prev === null ? res.grade : prev));
     if (res.grade === 'S') {
       setVoiceBuff(hasKuri ? 1.52 : 1.4);
       setBonusStarRibbon(true);
@@ -918,16 +919,19 @@ export function PartyQuestView({
       const nextWrong = wrongCount + 1;
       setWrongCount(nextWrong);
       const bossDmg = hasLuna ? 13 : 20;
-      setPartyHp((hp) => Math.max(0, hp - bossDmg));
+      const nextPartyHp = Math.max(0, partyHp - bossDmg);
+      setPartyHp(nextPartyHp);
       setBossLog(
         `答错了！正确答案是「${bossQuestion.target.word} · ${bossQuestion.target.meaning}」，${selectedPq.bossName}反击 -${bossDmg} HP`
       );
       speakCompanionLine('hint', undefined, hasLuna ? 'luna' : undefined);
 
-      scheduleAction(() => {
-        setBossQuestion(buildNextBossQuestion(pqWordPool, bossQuestion.target.id));
-        setBossLocked(false);
-      }, 880);
+      if (nextPartyHp > 0) {
+        scheduleAction(() => {
+          setBossQuestion(buildNextBossQuestion(pqWordPool, bossQuestion.target.id));
+          setBossLocked(false);
+        }, 880);
+      }
     }
   };
 

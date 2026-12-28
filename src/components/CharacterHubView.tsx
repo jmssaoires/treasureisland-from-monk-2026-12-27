@@ -28,6 +28,7 @@ import type {
   EquipSlot,
   EquipmentPotentialLine,
   JobId,
+  MysteryEggTier,
   OutfitLookMode,
   OwnedEquipment,
   PlayerProgress,
@@ -56,10 +57,24 @@ import {
   getStarForceMeta,
   MAX_STARS,
 } from '../utils/rpgEngine';
+import {
+  getPetStageForXp,
+  PET_BISCUIT_XP,
+  PET_EVOLUTION_STAGES,
+  PET_SKILLS_BY_ID,
+  STAR_CHART_EFFECTS,
+} from '../data/depthSystemsData';
 import { audioEngine } from '../utils/audio';
 import { HeroPaperDoll } from './HeroPaperDoll';
+import { MysteryEggHatcher, type EggHatchDisplayResult } from './MysteryEggHatcher';
 import { PetAvatar } from './PetAvatar';
 import { StarlightAtelierPanel, type AtelierPreviewMap } from './StarlightAtelierPanel';
+import {
+  ConsumableIcon,
+  EquipmentIcon,
+  SCENIC_ART,
+  ScenicBackdropImage,
+} from './GameItemIcon';
 
 export type CharacterHubTab = 'stats' | 'equip' | 'atelier' | 'bestiary' | 'shop' | 'pets';
 
@@ -84,6 +99,16 @@ interface CharacterHubViewProps {
   onBuyShopItem: (item: ShopItemDef) => { ok: boolean; msg: string };
   onSelectPet: (petId: string) => void;
   onUnlockPet: (pet: CompanionPet) => void;
+  onFeedPet: (petId: string) => {
+    ok: boolean;
+    reason?: string;
+    evolved?: boolean;
+    stageAfter?: 1 | 2 | 3;
+  };
+  onEquipStarChart: (
+    slotIndex: 0 | 1 | 2,
+    speciesId: string | null
+  ) => { ok: boolean; reason?: string };
   onCraftCosmetic: (
     cosmeticId: CosmeticVisualId,
     perfectForge: boolean
@@ -98,6 +123,8 @@ interface CharacterHubViewProps {
   onChangeOutfitLookMode: (mode: OutfitLookMode) => void;
   onToggleHideBattleHat: (hide: boolean) => void;
   onOpenPartyQuest: () => void;
+  onOpenFashionShow?: () => void;
+  onHatchEgg?: (tier: MysteryEggTier) => EggHatchDisplayResult;
 }
 
 const SLOT_LABELS: Record<EquipSlot, string> = {
@@ -126,43 +153,71 @@ const STAT_META: Array<{ key: StatKey; name: string; effect: string; color: stri
 function BestiaryMonsterEmblem({ species, unlocked }: { species: BestiarySpeciesDef; unlocked: boolean }) {
   const fill = unlocked ? species.primaryColor : '#B8C4BA';
   const accent = unlocked ? species.accentColor : '#7B8A7E';
+  const frameBg = unlocked
+    ? species.kind === 'boss'
+      ? '#FFF7E3'
+      : species.kind === 'elite'
+      ? '#F7F0FF'
+      : '#F2FAF4'
+    : '#F2F5F2';
+  const frameBorder = unlocked
+    ? species.kind === 'boss'
+      ? '#E4B85B'
+      : species.kind === 'elite'
+      ? '#B48CD9'
+      : '#A6D1B6'
+    : '#D6DED7';
+
   return (
-    <svg viewBox="0 0 64 64" className="h-14 w-14 shrink-0" aria-hidden="true">
-      <circle cx="32" cy="34" r="24" fill={fill} opacity={unlocked ? 0.16 : 0.22} />
+    <svg viewBox="0 0 64 64" className="h-15 w-15 shrink-0" aria-hidden="true">
+      <rect x="2" y="2" width="60" height="60" rx="15" fill={frameBg} stroke={frameBorder} strokeWidth="2" />
+      <rect x="4.5" y="4.5" width="55" height="55" rx="12.5" fill="none" stroke="#FFFFFF" strokeWidth="1.2" opacity="0.88" />
+      <circle cx="32" cy="34" r="21" fill={fill} opacity={unlocked ? 0.18 : 0.16} />
       {species.visual === 'mushroom' || species.visual === 'spore_king' ? (
         <>
-          <ellipse cx="32" cy="43" rx="13" ry="10" fill="#FBF0D9" stroke={accent} strokeWidth="2" />
-          <path d="M12 36 Q32 8 52 36 Z" fill={fill} stroke={accent} strokeWidth="2" />
-          <circle cx="25" cy="25" r="3.5" fill="#FFFDF6" opacity="0.9" />
-          <circle cx="39" cy="23" r="3" fill="#FFFDF6" opacity="0.9" />
-          <circle cx="27" cy="43" r="2" fill="#1D2E25" />
-          <circle cx="37" cy="43" r="2" fill="#1D2E25" />
+          <ellipse cx="32" cy="44" rx="13" ry="9.5" fill="#FFF4DC" stroke={accent} strokeWidth="2" />
+          <path d="M12 37 Q32 9 52 37 Z" fill={fill} stroke={accent} strokeWidth="2" />
+          <path d="M20 26 Q28 19 37 21" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" opacity="0.45" />
+          <circle cx="24" cy="26" r="3.4" fill="#FFFDF6" opacity="0.95" />
+          <circle cx="39" cy="24" r="3" fill="#FFFDF6" opacity="0.95" />
+          {species.visual === 'spore_king' && (
+            <polygon points="24,18 27,10 32,16 37,10 40,18" fill="#F8D85A" stroke="#9A620D" strokeWidth="1.4" strokeLinejoin="round" />
+          )}
+          <circle cx="27" cy="43.5" r="2.1" fill="#1D2E25" />
+          <circle cx="37" cy="43.5" r="2.1" fill="#1D2E25" />
+          <circle cx="26.3" cy="42.8" r="0.7" fill="#FFFFFF" />
+          <circle cx="36.3" cy="42.8" r="0.7" fill="#FFFFFF" />
         </>
       ) : species.visual === 'mimic_chest' ? (
         <>
-          <rect x="14" y="26" width="36" height="24" rx="4" fill={fill} stroke={accent} strokeWidth="2.2" />
-          <path d="M14 35 H50" stroke={accent} strokeWidth="2.2" />
-          <rect x="28" y="31" width="8" height="9" rx="2" fill="#F8DC78" stroke={accent} strokeWidth="1.8" />
-          <circle cx="23" cy="22" r="3" fill="#F8DC78" />
-          <circle cx="41" cy="22" r="3" fill="#F8DC78" />
+          <rect x="14" y="25" width="36" height="24" rx="4.5" fill={fill} stroke={accent} strokeWidth="2.1" />
+          <path d="M14 34 H50" stroke={accent} strokeWidth="2.1" />
+          <rect x="28" y="30" width="8" height="9" rx="2" fill="#F8DC78" stroke={accent} strokeWidth="1.7" />
+          <circle cx="23" cy="21" r="3.2" fill="#FFE07D" stroke={accent} strokeWidth="1.1" />
+          <circle cx="41" cy="21" r="3.2" fill="#FFE07D" stroke={accent} strokeWidth="1.1" />
         </>
       ) : species.visual === 'star_dragon' || species.visual === 'frost_wyrm' ? (
         <>
-          <path d="M10 38 L22 22 L32 30 L42 22 L54 38 L44 46 L20 46 Z" fill={fill} stroke={accent} strokeWidth="2" />
-          <path d="M22 24 L18 14 L27 20" fill="#FFF4C8" stroke={accent} strokeWidth="1.6" />
-          <path d="M42 24 L46 14 L37 20" fill="#FFF4C8" stroke={accent} strokeWidth="1.6" />
-          <circle cx="26" cy="36" r="2.2" fill="#FFFDF6" />
-          <circle cx="38" cy="36" r="2.2" fill="#FFFDF6" />
+          <path d="M11 39 L22 22 L32 30 L42 22 L53 39 L43 47 L21 47 Z" fill={fill} stroke={accent} strokeWidth="2" strokeLinejoin="round" />
+          <path d="M22 24 L18 14 L27 20" fill="#FFF4C8" stroke={accent} strokeWidth="1.6" strokeLinejoin="round" />
+          <path d="M42 24 L46 14 L37 20" fill="#FFF4C8" stroke={accent} strokeWidth="1.6" strokeLinejoin="round" />
+          <circle cx="26" cy="36" r="2.4" fill="#FFFDF6" />
+          <circle cx="38" cy="36" r="2.4" fill="#FFFDF6" />
+          <circle cx="26" cy="36" r="1.1" fill="#1D2E25" />
+          <circle cx="38" cy="36" r="1.1" fill="#1D2E25" />
         </>
       ) : (
         <>
-          <ellipse cx="32" cy="38" rx="19" ry="15" fill={fill} stroke={accent} strokeWidth="2.2" />
+          <ellipse cx="32" cy="39" rx="18.5" ry="14.5" fill={fill} stroke={accent} strokeWidth="2.1" />
+          <path d="M21 31 Q27 26 36 28" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" opacity="0.55" />
           {species.visual === 'elite_slime' && (
-            <path d="M21 24 L25 14 L32 21 L39 14 L43 24 Z" fill="#F8D85A" stroke="#8F5A0B" strokeWidth="1.8" />
+            <path d="M21 24 L25 14 L32 21 L39 14 L43 24 Z" fill="#F8D85A" stroke="#8F5A0B" strokeWidth="1.7" strokeLinejoin="round" />
           )}
-          <circle cx="25" cy="36" r="2.5" fill="#1D2E25" />
-          <circle cx="39" cy="36" r="2.5" fill="#1D2E25" />
-          <path d="M28 43 Q32 46 36 43" stroke="#1D2E25" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+          <circle cx="25" cy="37" r="2.5" fill="#1D2E25" />
+          <circle cx="39" cy="37" r="2.5" fill="#1D2E25" />
+          <circle cx="24.2" cy="36.2" r="0.8" fill="#FFFFFF" />
+          <circle cx="38.2" cy="36.2" r="0.8" fill="#FFFFFF" />
+          <path d="M28 43.5 Q32 46.5 36 43.5" stroke="#1D2E25" strokeWidth="1.8" fill="none" strokeLinecap="round" />
         </>
       )}
     </svg>
@@ -186,6 +241,8 @@ export function CharacterHubView({
   onBuyShopItem,
   onSelectPet,
   onUnlockPet,
+  onFeedPet,
+  onEquipStarChart,
   onCraftCosmetic,
   onEquipCosmetic,
   onChangeHairColor,
@@ -193,6 +250,8 @@ export function CharacterHubView({
   onChangeOutfitLookMode,
   onToggleHideBattleHat,
   onOpenPartyQuest,
+  onOpenFashionShow,
+  onHatchEgg,
 }: CharacterHubViewProps) {
   const { rpg } = progress;
   const job = JOBS[rpg.jobId] ?? JOBS.beginner;
@@ -210,6 +269,7 @@ export function CharacterHubView({
 
   const [activeTab, setActiveTab] = useState<CharacterHubTab>(initialTab);
   const [atelierPreview, setAtelierPreview] = useState<AtelierPreviewMap>({});
+  const [selectedStarSlot, setSelectedStarSlot] = useState<0 | 1 | 2 | null>(null);
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
@@ -354,7 +414,12 @@ export function CharacterHubView({
                     : undefined
                 }
               />
-              <PetAvatar pet={activePet} size={54} className="animate-float-slow mb-2" />
+              <PetAvatar
+                pet={activePet}
+                stage={getPetStageForXp(rpg.petGrowth?.[activePet.id]?.xp ?? 0)}
+                size={54}
+                className="animate-float-slow mb-2"
+              />
             </div>
 
             <h2 className="font-display text-xl font-bold text-[#1D2E25]">
@@ -411,20 +476,26 @@ export function CharacterHubView({
                       if (owned) setSelectedForgeUid(owned.uid);
                       setActiveTab('equip');
                     }}
-                    className="rounded-xl border border-[#DCE5DA] bg-[#F8FAF7] px-3 py-2 text-left transition-colors hover:border-[#1F8A5B]"
+                    className="item-card-lift flex items-center gap-2 rounded-xl border border-[#DCE5DA] bg-[#F8FAF7] px-2.5 py-2 text-left transition-colors hover:border-[#1F8A5B] hover:bg-white"
                   >
-                    <div className="flex items-center justify-between text-[11px] text-[#586B60] tabular-nums">
-                      <span>{SLOT_LABELS[slot]}</span>
-                      {owned && owned.stars > 0 && (
-                        <span className="font-bold text-[#D98218]">★{owned.stars}</span>
-                      )}
+                    {tpl ? (
+                      <EquipmentIcon template={tpl} stars={owned?.stars ?? 0} size={36} />
+                    ) : (
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-[#CBD6CA] bg-white text-[10px] font-semibold text-[#8A9A90]">
+                        空
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between text-[10px] text-[#586B60] tabular-nums">
+                        <span>{SLOT_LABELS[slot]}</span>
+                      </div>
+                      <p
+                        className="mt-0.5 truncate text-xs font-bold"
+                        style={{ color: rarity?.textColor ?? '#7B8E82' }}
+                      >
+                        {tpl ? tpl.name : '未穿戴'}
+                      </p>
                     </div>
-                    <p
-                      className="mt-0.5 truncate text-xs font-bold"
-                      style={{ color: rarity?.textColor ?? '#7B8E82' }}
-                    >
-                      {tpl ? tpl.name : '未穿戴'}
-                    </p>
                   </button>
                 );
               })}
@@ -926,22 +997,30 @@ export function CharacterHubView({
                 const isMax = forgeItem.stars >= MAX_STARS;
                 const canCube = rpg.consumables.potentialCube > 0 && progress.coins >= 25;
                 return (
-                  <div className="rounded-2xl border border-[#E6C58E] bg-[#FDF6E7] p-6">
+                  <div className="rounded-2xl border border-[#E6C58E] bg-gradient-to-br from-[#FFFDF6] via-[#FDF6E7] to-[#FAF0D7] p-6 shadow-2xs">
                     <div className="flex flex-wrap items-start justify-between gap-4">
-                      <div>
-                        <p className="text-xs font-semibold text-[#9A6512]">
-                          星力强化与潜能工坊 · ★1–★5 必成 · ★6–★10 绝不碎装且带保底
-                        </p>
-                        <h2 className="mt-1 font-display text-xl font-bold text-[#1D2E25]">
-                          {tpl.name}{' '}
-                          <span className="text-base text-[#D98218] tabular-nums">
-                            ★{forgeItem.stars}
-                          </span>
-                        </h2>
-                        <p className="mt-1 text-xs text-[#586B60] tabular-nums">
-                          {rarity.label} · {SLOT_LABELS[tpl.slot]}
-                          {setDef ? ` · ${setDef.name}` : ''} · 攻 +{eff.bonusAtk} / 血 +{eff.bonusHp} / STR+{eff.stats.str} INT+{eff.stats.int} DEX+{eff.stats.dex} LUK+{eff.stats.luk}
-                        </p>
+                      <div className="flex items-start gap-4">
+                        <EquipmentIcon
+                          template={tpl}
+                          stars={forgeItem.stars}
+                          size={68}
+                          className="rarity-sheen rounded-2xl shadow-xs"
+                        />
+                        <div>
+                          <p className="text-xs font-semibold text-[#9A6512]">
+                            星力强化与潜能工坊 · ★1–★5 必成 · ★6–★10 绝不碎装且带保底
+                          </p>
+                          <h2 className="mt-1 font-display text-xl font-bold text-[#1D2E25]">
+                            {tpl.name}{' '}
+                            <span className="text-base text-[#D98218] tabular-nums">
+                              ★{forgeItem.stars}
+                            </span>
+                          </h2>
+                          <p className="mt-1 text-xs text-[#586B60] tabular-nums">
+                            {rarity.label} · {SLOT_LABELS[tpl.slot]}
+                            {setDef ? ` · ${setDef.name}` : ''} · 攻 +{eff.bonusAtk} / 血 +{eff.bonusHp} / STR+{eff.stats.str} INT+{eff.stats.int} DEX+{eff.stats.dex} LUK+{eff.stats.luk}
+                          </p>
+                        </div>
                       </div>
 
                       <button
@@ -963,7 +1042,7 @@ export function CharacterHubView({
                             );
                           }
                         }}
-                        className="flex items-center gap-1.5 rounded-xl bg-[#D98218] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#BD6E10] disabled:cursor-not-allowed disabled:bg-[#C6D3C5] whitespace-nowrap shrink-0"
+                        className="flex items-center gap-1.5 rounded-xl bg-[#D98218] px-5 py-2.5 text-sm font-bold text-white shadow-xs transition-colors hover:bg-[#BD6E10] disabled:cursor-not-allowed disabled:bg-[#C6D3C5] whitespace-nowrap shrink-0"
                       >
                         <Sparkles className="h-4 w-4" />
                         <span>{isMax ? '已达满星 ★10' : `强化至 ★${meta.nextStar}`}</span>
@@ -985,8 +1064,11 @@ export function CharacterHubView({
                     </div>
 
                     {!isMax && (
-                      <div className="mt-3 flex flex-wrap items-center gap-4 text-xs font-medium text-[#7E5A1E] tabular-nums">
-                        <span>消耗：{meta.coinCost} 枫币 + {meta.scrollCost} 张星力卷轴</span>
+                      <div className="mt-3 flex flex-wrap items-center gap-3 text-xs font-medium text-[#7E5A1E] tabular-nums">
+                        <span className="inline-flex items-center gap-1.5">
+                          <ConsumableIcon consumableKey="starScroll" size={24} />
+                          <span>消耗：{meta.coinCost} 枫币 + {meta.scrollCost} 张星力卷轴（持有 {rpg.consumables.starScroll}）</span>
+                        </span>
                         <span>·</span>
                         <span>
                           成功率：{Math.round(meta.successRate * 100)}%
@@ -1004,14 +1086,17 @@ export function CharacterHubView({
                     {/* Miracle Cube Potential Lines Sub-panel */}
                     <div className="mt-5 border-t border-[#E8D5AE] pt-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-[#733587]">
-                            <Dices className="h-4 w-4" />
-                            <span>随机潜能词条 · 奇幻潜能魔方洗练</span>
+                        <div className="flex items-center gap-3">
+                          <ConsumableIcon consumableKey="potentialCube" size={38} />
+                          <div>
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[#733587]">
+                              <Dices className="h-4 w-4" />
+                              <span>随机潜能词条 · 奇幻潜能魔方洗练</span>
+                            </div>
+                            <p className="mt-0.5 text-xs text-[#586B60] tabular-nums">
+                              消耗：1 个奇幻潜能魔方（持有 {rpg.consumables.potentialCube}） + 25 枫币 · 装备品质越高潜能条数越多（1–3 条）
+                            </p>
                           </div>
-                          <p className="mt-0.5 text-xs text-[#586B60] tabular-nums">
-                            消耗：1 个奇幻潜能魔方（持有 {rpg.consumables.potentialCube}） + 25 枫币 · 装备品质越高潜能条数越多（1–3 条）
-                          </p>
                         </div>
 
                         <button
@@ -1089,32 +1174,37 @@ export function CharacterHubView({
                     return (
                       <article
                         key={item.uid}
-                        className={`flex flex-col justify-between rounded-xl border p-4 transition-colors ${
+                        className={`item-card-lift flex flex-col justify-between rounded-xl border p-4 transition-colors ${
                           isSelected
-                            ? 'border-[#D98218] bg-[#FDF9F0]'
+                            ? 'border-[#D98218] bg-[#FDF9F0] shadow-xs'
                             : isEquipped
                             ? 'border-[#1F8A5B] bg-[#F2FBF5]'
                             : 'border-[#DCE5DA] bg-white hover:border-[#A8BDA6]'
-                        }`}
+                        } ${tpl.rarity === 'epic' || tpl.rarity === 'legendary' ? 'rarity-sheen' : ''}`}
                       >
                         <div>
-                          <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                            <span style={{ color: rarity.textColor }} className="font-semibold">
-                              {rarity.label} · {SLOT_LABELS[tpl.slot]}
-                              {setDef ? ` · ${setDef.name}` : ''}
-                            </span>
-                            <span className="font-bold text-[#D98218]">
-                              {item.stars > 0 ? `★${item.stars}` : '未强化'}
-                            </span>
+                          <div className="flex items-start gap-3">
+                            <EquipmentIcon template={tpl} stars={item.stars} size={54} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                                <span style={{ color: rarity.textColor }} className="truncate font-semibold">
+                                  {rarity.label} · {SLOT_LABELS[tpl.slot]}
+                                  {setDef ? ` · ${setDef.name}` : ''}
+                                </span>
+                                <span className="shrink-0 font-bold text-[#D98218]">
+                                  {item.stars > 0 ? `★${item.stars}` : '未强化'}
+                                </span>
+                              </div>
+                              <h3 className="mt-0.5 font-display text-base font-bold text-[#1D2E25]">
+                                {tpl.name}
+                                {isEquipped && (
+                                  <span className="ml-2 text-xs font-semibold text-[#1F8A5B]">已穿戴</span>
+                                )}
+                              </h3>
+                              <p className="mt-0.5 text-xs text-[#586B60]">{tpl.desc}</p>
+                            </div>
                           </div>
-                          <h3 className="mt-1 font-display text-base font-bold text-[#1D2E25]">
-                            {tpl.name}
-                            {isEquipped && (
-                              <span className="ml-2 text-xs font-semibold text-[#1F8A5B]">已穿戴</span>
-                            )}
-                          </h3>
-                          <p className="mt-1 text-xs text-[#586B60]">{tpl.desc}</p>
-                          <p className="mt-1.5 text-xs font-medium text-[#1D2E25] tabular-nums">
+                          <p className="mt-2 text-xs font-medium text-[#1D2E25] tabular-nums">
                             {eff.bonusAtk > 0 ? `攻 +${eff.bonusAtk} ` : ''}
                             {eff.bonusHp > 0 ? `血 +${eff.bonusHp} ` : ''}
                             {eff.stats.str > 0 ? `STR+${eff.stats.str} ` : ''}
@@ -1220,6 +1310,142 @@ export function CharacterHubView({
                 </div>
               </div>
 
+              {/* ── 3-Slot Monster Card Star Chart (星盘卡槽 + 共鸣流派) ── */}
+              <div className="rounded-2xl border border-[#DFD2EE] bg-gradient-to-br from-[#FAF6FF] via-white to-[#F4F8FF] p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#2D2042]">
+                      词怪卡星盘镶嵌 · 流派共鸣
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#5B526E]">
+                      将已收集（≥1 张）的词怪卡镶嵌进 3 个星盘卡槽，激活专属流派加成！相同流派达 2 张或镶满 3 槽触发额外星盘共鸣。
+                    </p>
+                  </div>
+                  <div className="text-right text-xs font-bold text-[#6F42A3] tabular-nums">
+                    已镶嵌 {(rpg.starChartSlots ?? [null, null, null]).filter(Boolean).length} / 3 槽
+                  </div>
+                </div>
+
+                {/* 3 Star Chart Slots */}
+                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                  {([0, 1, 2] as const).map((slotIdx) => {
+                    const sid = rpg.starChartSlots?.[slotIdx] ?? null;
+                    const sp = sid ? BESTIARY_SPECIES.find((b) => b.id === sid) : null;
+                    const eff = sid ? STAR_CHART_EFFECTS[sid] : null;
+                    const cards = sid ? rpg.bestiary[sid]?.cards ?? 0 : 0;
+                    const isTargetSlot = selectedStarSlot === slotIdx;
+                    return (
+                      <div
+                        key={slotIdx}
+                        onClick={() => {
+                          audioEngine.playClick();
+                          setSelectedStarSlot((prev) => (prev === slotIdx ? null : slotIdx));
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedStarSlot((prev) => (prev === slotIdx ? null : slotIdx));
+                          }
+                        }}
+                        className={`flex cursor-pointer flex-col justify-between rounded-xl border-2 p-3.5 transition ${
+                          isTargetSlot
+                            ? 'border-[#C85A7C] bg-[#FFF8FB] ring-2 ring-[#F2C7D6]'
+                            : sp && eff
+                            ? 'border-[#9E72D4] bg-white shadow-xs hover:border-[#7B4FA6]'
+                            : 'border-dashed border-[#D3C6E6] bg-white/60 hover:border-[#9E72D4]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-bold">
+                          <span className={isTargetSlot ? 'text-[#C85A7C]' : 'text-[#6F42A3]'}>
+                            星盘槽位 #{slotIdx + 1}{isTargetSlot ? ' · 目标槽' : ''}
+                          </span>
+                          {eff && (
+                            <span style={{ color: eff.accentColor }}>{eff.archetypeLabel}</span>
+                          )}
+                        </div>
+                        {sp && eff ? (
+                          <div className="mt-2.5 flex items-center gap-2.5">
+                            <BestiaryMonsterEmblem species={sp} unlocked />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-display text-sm font-bold text-[#1D2E25]">
+                                {sp.name}
+                              </div>
+                              <div className="text-[11px] font-semibold text-[#6A5D80]">
+                                {eff.baseLabel}
+                              </div>
+                              <div className="mt-0.5 text-[10px] text-[#7D7490] tabular-nums">
+                                卡片强度 ×{(1 + Math.min(4, Math.max(0, cards - 1)) * 0.15).toFixed(2)}（{cards} 张）
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="my-4 text-center text-xs text-[#8C80A2]">
+                            空星槽 · 点击下方已收集词怪镶嵌
+                          </div>
+                        )}
+                        {sp && (
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              audioEngine.playClick();
+                              const res = onEquipStarChart(slotIdx, null);
+                              if (res.ok) showToast('ok', `已从星盘槽位 #${slotIdx + 1} 卸下「${sp.name}」`);
+                            }}
+                            className="mt-3 w-full rounded-lg border border-[#E2D8EF] bg-[#FAF6FF] py-1.5 text-xs font-bold text-[#6F42A3] hover:bg-[#F2E9FC]"
+                          >
+                            卸下卡片
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Active Resonance & Live Stat Summary */}
+                <div className="mt-3.5 rounded-xl border border-[#E6DAF5] bg-white/90 px-4 py-3 text-xs">
+                  {derived.starChartBonus?.resonanceName ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-extrabold text-[#6F42A3]">
+                          ★ 共鸣激活：{derived.starChartBonus.resonanceName}
+                        </span>
+                        <span className="ml-2 text-[#5B526E]">
+                          {derived.starChartBonus.resonanceDesc}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="font-medium text-[#6C6280]">
+                      提示：镶嵌 2 张同流派词怪卡，或将 3 个槽位全部镶满，即可点亮强力星盘共鸣！
+                    </span>
+                  )}
+                  {derived.starChartBonus && derived.starChartBonus.equippedIds.length > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[#EFE8F9] pt-2 font-bold text-[#2D2042] tabular-nums">
+                      {derived.starChartBonus.atk > 0 && <span>攻击 +{derived.starChartBonus.atk}</span>}
+                      {derived.starChartBonus.hp > 0 && <span>MaxHP +{derived.starChartBonus.hp}</span>}
+                      {derived.starChartBonus.critPct > 0 && (
+                        <span className="text-[#C85A7C]">暴击 +{derived.starChartBonus.critPct}%</span>
+                      )}
+                      {derived.starChartBonus.expPct > 0 && (
+                        <span className="text-[#1F8A5B]">EXP +{derived.starChartBonus.expPct}%</span>
+                      )}
+                      {derived.starChartBonus.coinPct > 0 && (
+                        <span className="text-[#9A6512]">枫币 +{derived.starChartBonus.coinPct}%</span>
+                      )}
+                      {derived.starChartBonus.dropPct > 0 && (
+                        <span className="text-[#733587]">掉宝 +{derived.starChartBonus.dropPct}%</span>
+                      )}
+                      {derived.starChartBonus.mistakeGuardPct > 0 && (
+                        <span className="text-[#2E7D4F]">免伤 +{derived.starChartBonus.mistakeGuardPct}%</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {/* Filter + Species Cards Grid */}
               <div className="rounded-2xl border border-[#D7E2D6] bg-white p-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -1260,11 +1486,18 @@ export function CharacterHubView({
                         : sp.kind === 'elite'
                         ? '稀有精英'
                         : '野外词怪';
+                    const chartEffect = STAR_CHART_EFFECTS[sp.id];
+                    const slots = rpg.starChartSlots ?? [null, null, null];
+                    const socketedSlotIdx = slots.indexOf(sp.id);
+                    const isSocketed = socketedSlotIdx >= 0;
+
                     return (
                       <article
                         key={sp.id}
                         className={`rounded-xl border p-4 transition-colors ${
-                          cards >= 5
+                          isSocketed
+                            ? 'border-[#8D5CC8] bg-[#FAF6FF]'
+                            : cards >= 5
                             ? 'border-[#D98218] bg-[#FDF9F0]'
                             : cards > 0
                             ? 'border-[#1F8A5B] bg-[#F8FCF9]'
@@ -1289,8 +1522,13 @@ export function CharacterHubView({
                               {sp.name}
                             </h4>
                             <p className="mt-0.5 text-xs leading-relaxed text-[#586B60]">{sp.desc}</p>
+                            {chartEffect && (
+                              <p className="mt-1 text-[11px] font-bold" style={{ color: chartEffect.accentColor }}>
+                                星盘流派：{chartEffect.archetypeLabel} · {chartEffect.baseLabel}
+                              </p>
+                            )}
                             {entry.kills > 0 && (
-                              <p className="mt-1 text-[11px] text-[#586B60] tabular-nums">
+                              <p className="mt-0.5 text-[11px] text-[#586B60] tabular-nums">
                                 累计击败：{entry.kills} 次 · 累计集卡：{cards} 张
                               </p>
                             )}
@@ -1315,6 +1553,60 @@ export function CharacterHubView({
                             );
                           })}
                         </div>
+
+                        {/* Star Chart Socket Action */}
+                        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#ECF1EB] pt-2.5">
+                          <span className="text-[11px] font-medium text-[#5B526E]">
+                            {isSocketed
+                              ? `已镶嵌于星盘槽位 #${socketedSlotIdx + 1}`
+                              : cards > 0
+                              ? '可镶嵌进词怪星盘激活共鸣'
+                              : '击败并收集 ≥1 张卡解锁星盘镶嵌'}
+                          </span>
+                          {isSocketed ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                audioEngine.playClick();
+                                onEquipStarChart(socketedSlotIdx as 0 | 1 | 2, null);
+                                showToast('ok', `已卸下星盘卡片「${sp.name}」`);
+                              }}
+                              className="rounded-lg border border-[#D4C3EB] bg-white px-3 py-1.5 text-xs font-bold text-[#6F42A3] hover:bg-[#F5EEFE]"
+                            >
+                              卸下星盘
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={cards <= 0}
+                              onClick={() => {
+                                const emptyIdx = slots.findIndex((s) => s === null);
+                                const targetSlot = (
+                                  selectedStarSlot !== null
+                                    ? selectedStarSlot
+                                    : emptyIdx >= 0
+                                    ? emptyIdx
+                                    : 2
+                                ) as 0 | 1 | 2;
+                                audioEngine.playStar();
+                                const res = onEquipStarChart(targetSlot, sp.id);
+                                if (res.ok) {
+                                  showToast('ok', `已将「${sp.name}」镶嵌至星盘槽位 #${targetSlot + 1}！`);
+                                  setSelectedStarSlot(null);
+                                } else {
+                                  showToast('err', res.reason ?? '镶嵌失败');
+                                }
+                              }}
+                              className="rounded-lg bg-[#6F42A3] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#5A3288] disabled:bg-[#E7ECE6] disabled:text-[#8E9E93]"
+                            >
+                              {selectedStarSlot !== null
+                                ? `镶入槽位 #${selectedStarSlot + 1}`
+                                : slots.every(Boolean)
+                                ? '替换槽位 #3'
+                                : '镶嵌星盘'}
+                            </button>
+                          )}
+                        </div>
                       </article>
                     );
                   })}
@@ -1325,46 +1617,84 @@ export function CharacterHubView({
 
           {/* ── Tab 4: Adventure Shop ── */}
           {activeTab === 'shop' && (
-            <div className="rounded-2xl border border-[#D7E2D6] bg-white p-6">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-[#1D2E25]">浮岛冒险补给商店</h2>
-                  <p className="mt-0.5 text-xs text-[#586B60]">
-                    补给药水、星力卷轴、潜能魔方与经典套装装备均可使用闯关赚取的枫币直接兑换。
-                  </p>
+            <div className="overflow-hidden rounded-2xl border border-[#D7E2D6] bg-white">
+              {/* Illustrated Storybook Shop Banner */}
+              <div className="relative overflow-hidden bg-gradient-to-r from-[#4E3524] via-[#6B482D] to-[#4A3222] px-6 py-5 text-white">
+                <ScenicBackdropImage
+                  src={SCENIC_ART.adventureShopBanner}
+                  alt="浮岛冒险补给商店柜台插画"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-55"
+                />
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, rgba(31, 20, 12, 0.84) 0%, rgba(31, 20, 12, 0.62) 55%, rgba(31, 20, 12, 0.35) 100%)',
+                  }}
+                />
+                <div className="relative z-10 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-xl font-extrabold tracking-tight text-white">
+                      浮岛冒险补给商店
+                    </h2>
+                    <p className="mt-1 max-w-xl text-xs text-[#F3E9DB]">
+                      红莓生命药水、星力强化卷轴、奇幻潜能魔方与经典套装装备均可使用闯关赚取的枫币直接兑换。
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-black/40 px-3.5 py-2 text-xs font-semibold text-[#FFE9B8] backdrop-blur-xs tabular-nums">
+                    红药 ×{rpg.consumables.hpPotion} · 蓝药 ×{rpg.consumables.mpPotion} · 护盾 ×
+                    {rpg.consumables.shieldScroll} · 魔方 ×{rpg.consumables.potentialCube} · 双倍糖 ×
+                    {rpg.consumables.expCharm} · 饼干 ×{rpg.consumables.petBiscuit ?? 0}
+                  </div>
                 </div>
-                <span className="text-xs font-semibold text-[#9A6512] tabular-nums">
-                  红药 ×{rpg.consumables.hpPotion} · 蓝药 ×{rpg.consumables.mpPotion} · 护盾 ×
-                  {rpg.consumables.shieldScroll} · 魔方 ×{rpg.consumables.potentialCube} · 双倍糖 ×
-                  {rpg.consumables.expCharm}
-                </span>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 p-6 sm:grid-cols-2">
                 {SHOP_ITEMS.map((item) => {
                   const canAfford = progress.coins >= item.price;
                   const ownedCount =
                     item.kind === 'consumable' && item.consumableKey
                       ? rpg.consumables[item.consumableKey]
                       : null;
+                  const equipTpl =
+                    item.kind === 'equipment' && item.equipmentTemplateId
+                      ? getEquipmentTemplate(item.equipmentTemplateId)
+                      : null;
+                  const rarityMeta = equipTpl ? RARITY_META[equipTpl.rarity] : null;
                   return (
                     <article
                       key={item.id}
-                      className="flex flex-col justify-between rounded-xl border border-[#DCE5DA] bg-[#F8FAF7] p-4"
+                      className={`item-card-lift flex flex-col justify-between rounded-xl border border-[#DCE5DA] bg-[#F8FAF7] p-4 hover:border-[#A8C9B5] hover:bg-white ${
+                        equipTpl && (equipTpl.rarity === 'epic' || equipTpl.rarity === 'legendary')
+                          ? 'rarity-sheen'
+                          : ''
+                      }`}
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-semibold" style={{ color: item.accentColor }}>
-                            {item.kind === 'consumable' ? '消耗品补给' : '精品装备'}
-                          </span>
-                          {ownedCount !== null && (
-                            <span className="text-[#586B60] tabular-nums">背包持有 ×{ownedCount}</span>
-                          )}
+                      <div className="flex items-start gap-3">
+                        {item.kind === 'consumable' && item.consumableKey ? (
+                          <ConsumableIcon consumableKey={item.consumableKey} size={52} />
+                        ) : equipTpl ? (
+                          <EquipmentIcon template={equipTpl} size={52} />
+                        ) : null}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span
+                              className="font-semibold"
+                              style={{ color: rarityMeta?.textColor ?? item.accentColor }}
+                            >
+                              {item.kind === 'consumable'
+                                ? '消耗品补给'
+                                : `${rarityMeta?.label ?? ''}装备 · ${SLOT_LABELS[equipTpl!.slot]}`}
+                            </span>
+                            {ownedCount !== null && (
+                              <span className="text-[#586B60] tabular-nums">持有 ×{ownedCount}</span>
+                            )}
+                          </div>
+                          <h3 className="mt-0.5 font-display text-base font-bold text-[#1D2E25]">
+                            {item.name}
+                          </h3>
+                          <p className="mt-1 text-xs leading-relaxed text-[#586B60]">{item.desc}</p>
                         </div>
-                        <h3 className="mt-1 font-display text-base font-bold text-[#1D2E25]">
-                          {item.name}
-                        </h3>
-                        <p className="mt-1 text-xs leading-relaxed text-[#586B60]">{item.desc}</p>
                       </div>
 
                       <div className="mt-3 flex items-center justify-between border-t border-[#E6ECE5] pt-3 tabular-nums">
@@ -1397,48 +1727,169 @@ export function CharacterHubView({
             </div>
           )}
 
-          {/* ── Tab 4: Companion Pets (Auto-Loot + Passive Buffs) ── */}
+          {/* ── Tab 4: Companion Pets (3-Stage Evolution + Classic Skills) ── */}
           {activeTab === 'pets' && (
             <div className="rounded-2xl border border-[#D7E2D6] bg-white p-6">
-              <div className="mb-4">
-                <h2 className="font-display text-lg font-bold text-[#1D2E25]">
-                  浮岛灵伴伙伴（出战自动帮你拾取满地掉宝！）
-                </h2>
-                <p className="mt-0.5 text-xs text-[#586B60]">
-                  所有灵伴均自带横版地图自动拾取技能，并提供不同的生命、枫币或护盾提示加成。
-                </p>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#1D2E25]">
+                    浮岛灵伴进化屋（三阶外观进化 · 自动拾取 + 觉醒技能）
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#586B60]">
+                    喂食星光宠物饼干提升灵伴亲密度，依次进化至二阶成长体与三阶星光觉醒体，激活强力冒险岛宠物被动！
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 rounded-xl border border-[#EBCFA0] bg-[#FFF8EB] px-3 py-1.5 text-xs font-extrabold text-[#9A5B13] tabular-nums">
+                  <ConsumableIcon consumableKey="petBiscuit" size={22} />
+                  <span>星光饼干：{rpg.consumables.petBiscuit ?? 0}</span>
+                </div>
               </div>
+              {onHatchEgg && (
+                <MysteryEggHatcher
+                  eggs={rpg.mysteryEggs}
+                  totalHatched={rpg.totalEggsHatched ?? 0}
+                  onHatchEgg={onHatchEgg}
+                />
+              )}
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {COMPANION_PETS.map((pet) => {
                   const unlocked = progress.unlockedPets.includes(pet.id);
                   const active = progress.activePetId === pet.id;
+                  const isShiny = Boolean(rpg.shinyPetIds?.includes(pet.id));
                   const canAfford = progress.coins >= pet.unlockCoins;
+                  const growth = rpg.petGrowth?.[pet.id] ?? { xp: 0, stage: 1, fedCount: 0 };
+                  const stage = getPetStageForXp(growth.xp);
+                  const stageMeta =
+                    PET_EVOLUTION_STAGES.find((s) => s.stage === stage) ?? PET_EVOLUTION_STAGES[0];
+                  const nextXp = stageMeta.nextXp;
+                  const pct =
+                    nextXp === null
+                      ? 100
+                      : Math.min(
+                          100,
+                          Math.round(
+                            ((growth.xp - stageMeta.minXp) /
+                              Math.max(1, nextXp - stageMeta.minXp)) *
+                              100
+                          )
+                        );
+                  const skills = PET_SKILLS_BY_ID[pet.id] ?? PET_SKILLS_BY_ID.xingli;
+                  const biscuits = rpg.consumables.petBiscuit ?? 0;
+                  const maxed = stage >= 3 && growth.xp >= 200;
+
                   return (
                     <article
                       key={pet.id}
                       className={`flex flex-col justify-between rounded-xl border p-4 ${
                         active
                           ? 'border-[#1F8A5B] bg-[#F2FBF5]'
+                          : isShiny
+                          ? 'border-[#E6B33E] bg-[#FFFDF4]'
                           : 'border-[#DCE5DA] bg-white'
                       }`}
                     >
-                      <div className="flex flex-col items-center text-center">
-                        <div
-                          className="flex h-22 w-22 items-center justify-center rounded-full"
-                          style={{ backgroundColor: pet.secondaryColor }}
-                        >
-                          <PetAvatar pet={pet} size={74} />
+                      <div>
+                        <div className="flex flex-col items-center text-center">
+                          <div
+                            className="flex h-22 w-22 items-center justify-center rounded-full"
+                            style={{ backgroundColor: pet.secondaryColor }}
+                          >
+                            <PetAvatar pet={pet} size={76} stage={unlocked ? stage : 1} shiny={isShiny} />
+                          </div>
+                          <p
+                            className="mt-2 text-[11px] font-extrabold"
+                            style={{ color: stageMeta.badgeColor }}
+                          >
+                            {stage === 3 ? '★★★' : stage === 2 ? '★★☆' : '★☆☆'} {stageMeta.name}
+                          </p>
+                          {isShiny && (
+                            <span className="mt-0.5 rounded-md bg-[#FFF3C4] px-2 py-0.5 text-[10px] font-extrabold text-[#B06C14]">
+                              ✨ 闪光异色 · 狂热金币 +15%
+                            </span>
+                          )}
+                          <h3 className="mt-0.5 font-display text-base font-bold text-[#1D2E25]">
+                            {pet.name}
+                          </h3>
+                          <p className="text-[11px] text-[#586B60]">
+                            {pet.title} · {pet.bonusLabel}
+                          </p>
                         </div>
-                        <p className="mt-3 text-xs text-[#586B60]">
-                          {pet.title} · {pet.bonusLabel}
-                        </p>
-                        <h3 className="mt-0.5 font-display text-base font-bold text-[#1D2E25]">
-                          {pet.name}
-                        </h3>
-                        <p className="mt-1 text-xs text-[#586B60]">{pet.desc}</p>
+
+                        {/* Evolution XP Bar */}
+                        <div className="mt-3 rounded-lg bg-[#F5F9F4] p-2.5">
+                          <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-[#4A6154] tabular-nums">
+                            <span>亲密进化</span>
+                            <span>{nextXp ? `${growth.xp}/${nextXp} XP` : `${growth.xp} XP · 满阶`}</span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#DCE6DC]">
+                            <div
+                              className="h-full rounded-full transition-all"
+                              style={{ width: `${pct}%`, backgroundColor: stageMeta.badgeColor }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Active & Upcoming Skills */}
+                        <div className="mt-2.5 space-y-1">
+                          {skills.map((sk) => {
+                            const on = unlocked && stage >= sk.stage;
+                            return (
+                              <div
+                                key={sk.stage}
+                                className={`rounded-lg border px-2 py-1.5 text-[11px] ${
+                                  on
+                                    ? 'border-[#C8E4D2] bg-[#EEFAF2] text-[#1C3D2D]'
+                                    : 'border-[#EAEFE8] bg-[#FAFBF9] text-[#7D8F84]'
+                                }`}
+                              >
+                                <div className="font-bold">
+                                  {sk.stage}阶 · {sk.skillName}
+                                </div>
+                                <div className="opacity-90">{sk.desc}</div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
 
-                      <div className="mt-4 border-t border-[#ECF1EB] pt-3">
+                      <div className="mt-3 space-y-2 border-t border-[#ECF1EB] pt-3">
+                        {unlocked && (
+                          <button
+                            type="button"
+                            disabled={maxed || biscuits <= 0}
+                            onClick={() => {
+                              const res = onFeedPet(pet.id);
+                              if (!res.ok) {
+                                showToast('err', res.reason ?? '喂食失败');
+                              } else if (res.evolved) {
+                                audioEngine.playVictory();
+                                const sName =
+                                  PET_EVOLUTION_STAGES.find((s) => s.stage === res.stageAfter)
+                                    ?.name ?? '星光进化';
+                                showToast(
+                                  'ok',
+                                  `太棒了！「${pet.name}」进化为「${sName}」，新技能已生效！`
+                                );
+                              } else {
+                                audioEngine.playStar();
+                                showToast(
+                                  'ok',
+                                  `给「${pet.name}」喂食星光饼干，亲密经验 +${PET_BISCUIT_XP}！`
+                                );
+                              }
+                            }}
+                            className="flex w-full items-center justify-center gap-1 rounded-lg bg-[#D97B38] py-2 text-xs font-bold text-white hover:bg-[#C26A2B] disabled:bg-[#EEF2EC] disabled:text-[#8E9E93]"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>
+                              {maxed
+                                ? '已达三阶觉醒巅峰'
+                                : biscuits > 0
+                                ? `喂食饼干 (+${PET_BISCUIT_XP} XP)`
+                                : '星光饼干不足'}
+                            </span>
+                          </button>
+                        )}
                         {active ? (
                           <div className="flex items-center justify-center gap-1 rounded-lg bg-[#D6F5E3] py-2 text-xs font-bold text-[#176442]">
                             <Check className="h-3.5 w-3.5" />
@@ -1495,6 +1946,7 @@ export function CharacterHubView({
               onEquipCosmetic={onEquipCosmetic}
               onChangeHairColor={onChangeHairColor}
               onOpenPartyQuest={onOpenPartyQuest}
+              onOpenFashionShow={onOpenFashionShow}
             />
           )}
         </section>
