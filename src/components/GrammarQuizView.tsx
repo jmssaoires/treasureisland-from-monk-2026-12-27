@@ -6,12 +6,14 @@ import {
   ChevronRight,
   Coins,
   HelpCircle,
+  Sparkles,
   Volume2,
   XCircle,
 } from 'lucide-react';
 import type { CompanionPet, ContinentTheme, UnitData } from '../types';
 import { audioEngine, speakEnglish } from '../utils/audio';
 import { computeGrammarReward } from '../utils/curriculum';
+import { COMPANION_QUIZ_REACTIONS } from '../data/funGameData';
 
 interface GrammarQuizViewProps {
   unit: UnitData;
@@ -94,6 +96,7 @@ export function GrammarQuizView({
     }
     setIndex((i) => i + 1);
     setSelected(null);
+    setShowRule(false);
   };
 
   return (
@@ -111,7 +114,7 @@ export function GrammarQuizView({
           </button>
           <div>
             <p className="text-xs text-[#586B60] tabular-nums">
-              {unit.code} · 语法闯关 · 第 {index + 1}/{questions.length} 题
+              {unit.code} · 语法解谜小剧场 · 星光线索 {index + 1}/{questions.length}
             </p>
             <h1 className="font-display text-base font-bold text-[#1D2E25]">{unit.title}</h1>
           </div>
@@ -248,10 +251,16 @@ export function GrammarQuizView({
                 : 'border-[#E8B8B0] bg-[#FCEAE7] text-[#8A2C1F]'
             }`}
           >
-            <p className="text-sm font-bold">
-              {isCorrect ? '回答正确！' : '答错啦，记住这条规律：'}
+            <p className="flex items-center gap-1.5 text-sm font-bold">
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <span>
+                {activePet.name}：
+                {isCorrect
+                  ? COMPANION_QUIZ_REACTIONS.correct[index % COMPANION_QUIZ_REACTIONS.correct.length]
+                  : COMPANION_QUIZ_REACTIONS.wrong[index % COMPANION_QUIZ_REACTIONS.wrong.length]}
+              </span>
             </p>
-            <p className="mt-1 text-sm leading-relaxed text-[#1D2E25]">{current.explanation}</p>
+            <p className="mt-1.5 text-sm leading-relaxed text-[#1D2E25]">{current.explanation}</p>
             <div className="mt-4 flex justify-end">
               <button
                 type="button"

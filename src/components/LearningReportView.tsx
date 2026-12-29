@@ -4,6 +4,7 @@ import {
   CalendarCheck2,
   CheckCircle2,
   Flame,
+  Lock,
   ShieldCheck,
   Sparkles,
   Ticket,
@@ -12,7 +13,12 @@ import {
 import type { PlayerProgress, UnitData } from '../types';
 import { getLocalDateString } from '../data/rpgData';
 import { getDueMistakeRecords } from '../utils/storage';
-import { computeRadarScores, computeStreakFromDates } from '../utils/rpgEngine';
+import {
+  computeRadarScores,
+  computeStreakFromDates,
+  computeUnlockedStickerIds,
+} from '../utils/rpgEngine';
+import { FLOATING_STICKERS } from '../data/funGameData';
 
 interface LearningReportViewProps {
   progress: PlayerProgress;
@@ -27,6 +33,7 @@ interface LearningReportViewProps {
   onUseMakeupCard: () => { ok: boolean; reason?: string; streakDays: number };
   onStartDailyShield: () => void;
   onJumpWeakArea: (area: 'vocab' | 'grammar' | 'reading' | 'phonics' | 'speaking') => void;
+  onOpenAdventurerCard?: () => void;
   onBack: () => void;
 }
 
@@ -140,6 +147,7 @@ export function LearningReportView({
   onUseMakeupCard,
   onStartDailyShield,
   onJumpWeakArea,
+  onOpenAdventurerCard,
   onBack,
 }: LearningReportViewProps) {
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
@@ -194,6 +202,10 @@ export function LearningReportView({
 
   const maxBar = Math.max(12, ...last7Days.map((d) => d.total));
   const weeklyActionsSum = last7Days.reduce((s, d) => s + d.total, 0);
+  const unlockedStickerIds = useMemo(
+    () => computeUnlockedStickerIds(progress),
+    [progress]
+  );
 
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6">
@@ -210,13 +222,23 @@ export function LearningReportView({
           </button>
           <div>
             <h1 className="font-display text-2xl font-extrabold text-[#1D2E25]">
-              艾宾浩斯记忆中心 · 成长周报
+              冒险家手账 · 闪亮贴纸册
             </h1>
             <p className="text-xs text-[#586B60]">
-              科学抗遗忘调度、连续打卡日历与五维英语能力分析
+              记录你的连续打卡、浮岛闪亮贴纸收藏与五维英语成长曲线
             </p>
           </div>
         </div>
+        {onOpenAdventurerCard && (
+          <button
+            type="button"
+            onClick={onOpenAdventurerCard}
+            className="flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#7B4FA6] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#653D8C]"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>晒冒险家名片</span>
+          </button>
+        )}
       </div>
 
       {feedbackBanner && (
@@ -476,6 +498,79 @@ export function LearningReportView({
           </div>
         </section>
       </div>
+
+      {/* Row 3: Floating Island Collectible Sticker Book (12 Shiny Stickers) */}
+      <section className="mt-5 rounded-2xl border border-[#E8D7B0] bg-[#FFFDF8] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#FFF2CC] text-[#D98218]">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-base font-extrabold text-[#1D2E25]">
+                浮岛闪亮贴纸册
+              </h2>
+              <p className="text-xs text-[#6B624F]">
+                在打怪连击、抓宝箱怪、敲魔蛋与转盘中点亮限定荣誉贴纸！
+              </p>
+            </div>
+          </div>
+          <span className="rounded-xl border border-[#E6C58E] bg-[#FFF7DF] px-3 py-1.5 text-xs font-extrabold text-[#9A5208] tabular-nums">
+            已集齐 {unlockedStickerIds.size} / {FLOATING_STICKERS.length} 枚
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          {FLOATING_STICKERS.map((sticker) => {
+            const unlocked = unlockedStickerIds.has(sticker.id);
+            return (
+              <div
+                key={sticker.id}
+                className={`item-card-lift flex flex-col justify-between rounded-2xl border-2 p-3.5 transition-all ${
+                  unlocked
+                    ? 'rarity-sheen shadow-2xs'
+                    : 'border-dashed border-[#DCE2DA] bg-[#F6F8F5] opacity-80'
+                }`}
+                style={
+                  unlocked
+                    ? {
+                        borderColor: sticker.color,
+                        backgroundColor: sticker.softBg,
+                      }
+                    : undefined
+                }
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-2xs"
+                    style={{ backgroundColor: unlocked ? sticker.color : '#C5CEC5' }}
+                  >
+                    {unlocked ? (
+                      <Sparkles className="h-5 w-5" />
+                    ) : (
+                      <Lock className="h-4 w-4" />
+                    )}
+                  </div>
+                  <span
+                    className="text-[11px] font-bold"
+                    style={{ color: unlocked ? sticker.color : '#7A897F' }}
+                  >
+                    {unlocked ? `已点亮 · ${sticker.category}` : sticker.category}
+                  </span>
+                </div>
+                <div className="mt-3">
+                  <h3 className="font-display text-sm font-extrabold text-[#1D2E25]">
+                    {sticker.name}
+                  </h3>
+                  <p className="mt-1 text-[11px] leading-snug text-[#586B60]">
+                    {sticker.hint}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }

@@ -60,6 +60,7 @@ interface MapleHuntViewProps {
     correctKills: number;
     maxCombo: number;
     feverCoinsEarned?: number;
+    goldenMimicsCaught?: number;
     loot: LootDropSummary;
     usedExpCharm: boolean;
     mode: 'maple_hunt' | 'review';
@@ -154,16 +155,15 @@ interface Particle {
 }
 
 interface FeverSlime {
-  id: number;
+  id: string;
   x: number;
   y: number;
   vx: number;
   vy: number;
   r: number;
-  color: string;
   value: number;
-  isChest: boolean;
-  dead: boolean;
+  kind: 'mini_chest' | 'coin_slime';
+  hue: string;
 }
 
 const LOGICAL_W = 920;
@@ -365,6 +365,15 @@ export function MapleHuntView({
   const feverSlimesRef = useRef<FeverSlime[]>([]);
   const feverCoinsRef = useRef(0);
   const waveAgeFramesRef = useRef(0);
+  const goldenMimicRef = useRef<{
+    x: number;
+    y: number;
+    vx: number;
+    timer: number;
+    bob: number;
+  } | null>(null);
+  const goldenMimicsCaughtRef = useRef(0);
+  const goldenMimicSpawnedRef = useRef(false);
 
   const hpRef = useRef(derived.maxHp);
   const mpRef = useRef(derived.maxMp);
@@ -384,6 +393,7 @@ export function MapleHuntView({
     expCharms: 0,
     potentialCubes: 0,
     monsterCards: [],
+    mysteryEggs: { meadow: 0, starlight: 0, legendary: 0 },
   });
   const missedIdsRef = useRef<Set<string>>(new Set());
   const lockedRoundRef = useRef(false);
@@ -465,7 +475,69 @@ export function MapleHuntView({
     );
     waveAgeFramesRef.current = 0;
     lockedRoundRef.current = false;
-  }, [continent.order, currentWord, derived.attackPower, index, isBeginnerSimpleMode, optionPool]);
+
+    // Spawn escaping Golden Mimic surprise event once per hunt (wave 2, or wave 1 in short warmup)!
+    if (
+      !goldenMimicSpawnedRef.current &&
+      (index === 1 || (queue.length <= 2 && index === 0))
+    ) {
+      goldenMimicSpawnedRef.current = true;
+      goldenMimicRef.current = {
+        x: Math.random() > 0.5 ? 120 : LOGICAL_W - 120,
+        y: GROUND_Y,
+        vx: Math.random() > 0.5 ? 3.2 : -3.2,
+        timer: 300, // 5 seconds escape window
+        bob: 0,
+      };
+      showFeedback('ok', '✨ 快看！逃跑的【金色宝箱怪】出现啦！5 秒内点它或撞它爆魔蛋！', 2500);
+    }
+  }, [continent.order, currentWord, derived.attackPower, index, isBeginnerSimpleMode, optionPool, queue.length, showFeedback]);
+
+  const catchGoldenMimic = useCallback(() => {
+    const gm = goldenMimicRef.current;
+    if (!gm) return;
+    goldenMimicRef.current = null;
+    goldenMimicsCaughtRef.current += 1;
+    const bonusCoins = 60;
+    coinsEarnedRef.current += bonusCoins;
+    setCoinsEarned(coinsEarnedRef.current);
+    const isStarlight = Math.random() < 0.45;
+    const curEggs = lootBagRef.current.mysteryEggs ?? { meadow: 0, starlight: 0, legendary: 0 };
+    lootBagRef.current.mysteryEggs = {
+      ...curEggs,
+      meadow: (curEggs.meadow ?? 0) + (isStarlight ? 0 : 1),
+      starlight: (curEggs.starlight ?? 0) + (isStarlight ? 1 : 0),
+    };
+    shakeRef.current = 5.5;
+    audioEngine.playConfettiFanfare();
+    for (let i = 0; i < 20; i++) {
+      const a = (Math.PI * 2 * i) / 20;
+      const spd = 2.2 + Math.random() * 3.8;
+      particlesRef.current.push({
+        x: gm.x,
+        y: gm.y - 22,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 1.5,
+        life: 1,
+        color: i % 2 === 0 ? '#FFE066' : '#E85D88',
+        r: 3.5 + Math.random() * 3,
+      });
+    }
+    dmgNumsRef.current.push({
+      x: gm.x,
+      y: gm.y - 46,
+      vy: -2.4,
+      text: `+${bonusCoins}金币 +${isStarlight ? '星光蛋' : '草甸蛋'}!`,
+      color: '#D98218',
+      isCrit: true,
+      life: 1.4,
+    });
+    showFeedback(
+      'ok',
+      `🎉 抓住金色宝箱怪！+${bonusCoins} 枫币 & 额外掉落「${isStarlight ? '星光魔蛋' : '草甸彩蛋'} ×1」！`,
+      2600
+    );
+  }, [showFeedback]);
 
   const spawnBurst = useCallback((x: number, y: number, color: string, count = 14) => {
     for (let i = 0; i < count; i++) {
@@ -710,19 +782,28 @@ export function MapleHuntView({
                 count,
               }));
 
-              // Roll Mystery Pet Egg blind-box drop!
-              const droppedEggs: { meadow?: number; starlight?: number; legendary?: number } = {};
+              // Roll Mystery Pet Egg blind-box drop + merge any Golden Mimic eggs!
+              const bagEggs = lootBagRef.current.mysteryEggs;
+              const droppedEggs: { meadow?: number; starlight?: number; legendary?: number } = {
+                meadow: bagEggs?.meadow ?? 0,
+                starlight: bagEggs?.starlight ?? 0,
+                legendary: bagEggs?.legendary ?? 0,
+              };
               const dropChance = starterWarmup || stars >= 3 ? 1 : 0.6;
               if (Math.random() < dropChance) {
                 const r = Math.random();
                 if (continent.order >= 5 && stars >= 3 && r < 0.25) {
-                  droppedEggs.legendary = 1;
+                  droppedEggs.legendary = (droppedEggs.legendary ?? 0) + 1;
                 } else if (continent.order >= 3 && r < 0.5) {
-                  droppedEggs.starlight = 1;
+                  droppedEggs.starlight = (droppedEggs.starlight ?? 0) + 1;
                 } else {
-                  droppedEggs.meadow = 1;
+                  droppedEggs.meadow = (droppedEggs.meadow ?? 0) + 1;
                 }
               }
+              const totalDroppedEggs =
+                (droppedEggs.meadow ?? 0) +
+                (droppedEggs.starlight ?? 0) +
+                (droppedEggs.legendary ?? 0);
 
               const combinedLoot: LootDropSummary = {
                 equipmentTemplates: rolled.equipmentTemplates,
@@ -732,7 +813,7 @@ export function MapleHuntView({
                 expCharms: 0,
                 potentialCubes: (lootBagRef.current.potentialCubes ?? 0) + (rolled.potentialCubes ?? 0),
                 monsterCards,
-                mysteryEggs: Object.keys(droppedEggs).length > 0 ? droppedEggs : undefined,
+                mysteryEggs: totalDroppedEggs > 0 ? droppedEggs : undefined,
               };
               onComplete({
                 starsEarned: stars,
@@ -745,6 +826,7 @@ export function MapleHuntView({
                 usedExpCharm: useDoubleExp,
                 mode,
                 feverCoinsEarned: feverCoinsRef.current,
+                goldenMimicsCaught: goldenMimicsCaughtRef.current,
               });
             } else if (shouldTriggerFever) {
               // Start 7-second Starlight Fever Time: Pure NO-QUIZ bouncing gold slimes & mini chests!
@@ -798,7 +880,7 @@ export function MapleHuntView({
         playerRef.current.grounded = false;
 
         addDamageNum(m.x, m.y - 12, '略略略~', '#D98218', false);
-        const taunt = pickMonsterTaunt(targetWord.word);
+        const taunt = pickMonsterTaunt(wrongCountRef.current + indexRef.current + targetWord.word.length);
 
         // Potential / Set Bonus mistake guard check!
         if (derived.mistakeGuardChance > 0 && Math.random() < derived.mistakeGuardChance) {
@@ -1722,6 +1804,46 @@ export function MapleHuntView({
             setIndex((i) => i + 1);
           }
         }
+
+        // Escaping Golden Mimic update
+        const gm = goldenMimicRef.current;
+        if (gm) {
+          gm.timer -= 1;
+          gm.bob += 0.22;
+          gm.x += gm.vx;
+          if (gm.x < 68 || gm.x > LOGICAL_W - 68) {
+            gm.x = Math.max(68, Math.min(LOGICAL_W - 68, gm.x));
+            gm.vx *= -1;
+          }
+          if (Math.hypot(p.x - gm.x, p.y - 20 - (gm.y - 20)) < 54) {
+            catchGoldenMimic();
+          } else if (gm.timer <= 0) {
+            audioEngine.playMimicEscape();
+            dmgNumsRef.current.push({
+              x: gm.x,
+              y: gm.y - 42,
+              vy: -1.6,
+              text: '溜走啦~',
+              color: '#8C6239',
+              isCrit: false,
+              life: 1.0,
+            });
+            goldenMimicRef.current = null;
+          }
+        }
+
+        // 5-Combo Starlight Trail particles behind hero!
+        if ((comboRef.current >= 5 || feverTimerRef.current > 0) && Math.random() < 0.65) {
+          particlesRef.current.push({
+            x: p.x - p.facing * 12 + (Math.random() - 0.5) * 14,
+            y: p.y - 16 - Math.random() * 24,
+            vx: -p.facing * (0.8 + Math.random() * 1.4),
+            vy: -0.6 - Math.random() * 1.0,
+            life: 0.72,
+            color: feverTimerRef.current > 0 ? '#FFE066' : Math.random() > 0.5 ? '#F4C542' : '#7EE081',
+            r: feverTimerRef.current > 0 ? 4.2 : 3.2,
+          });
+        }
         }
       }
 
@@ -1969,6 +2091,56 @@ export function MapleHuntView({
         ctx.fillText(label, m.x, plateY + 14.5, textW - 12);
       }
 
+      // Draw Escaping Golden Mimic Chest Surprise Event!
+      const renderGm = goldenMimicRef.current;
+      if (renderGm) {
+        const gmy = renderGm.y - Math.abs(Math.sin(renderGm.bob)) * 12;
+        const secLeft = Math.max(1, Math.ceil(renderGm.timer / 60));
+        ctx.save();
+        ctx.translate(renderGm.x, gmy);
+        // Radiant glow
+        ctx.fillStyle = 'rgba(255, 224, 102, 0.38)';
+        ctx.beginPath();
+        ctx.arc(0, -18, 30 + Math.sin(renderGm.bob * 2) * 3, 0, Math.PI * 2);
+        ctx.fill();
+        // Golden chest body
+        ctx.fillStyle = '#F4B427';
+        ctx.strokeStyle = '#7A4400';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.roundRect(-20, -32, 40, 28, 7);
+        ctx.fill();
+        ctx.stroke();
+        // Lid band
+        ctx.fillStyle = '#FFE57F';
+        ctx.fillRect(-19, -22, 38, 6);
+        // Goofy eyes peeking out
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(-7, -25, 4, 0, Math.PI * 2);
+        ctx.arc(7, -25, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1D2E25';
+        ctx.beginPath();
+        ctx.arc(-6, -25, 2, 0, Math.PI * 2);
+        ctx.arc(8, -25, 2, 0, Math.PI * 2);
+        ctx.fill();
+        // Countdown badge
+        ctx.font = '800 11.5px "Outfit", sans-serif';
+        ctx.fillStyle = '#FFFDF2';
+        ctx.strokeStyle = '#B86A12';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-38, -56, 76, 20, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#9A4800';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`抓我! ${secLeft}s`, 0, -45.5);
+        ctx.restore();
+      }
+
       // Draw bouncing Maple loot drops
       for (const lt of lootsRef.current) {
         if (lt.collected) continue;
@@ -2108,31 +2280,51 @@ export function MapleHuntView({
       ctx.arc(pet.x + 3.5, pet.y - 14 + petBob, 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Companion Pet Active Hint Bubble after ~4.5s on a word!
+      // Companion Pet Low-HP Cheer Bubble OR Active Hint Bubble!
+      const isLowHp = hpRef.current > 0 && hpRef.current < derived.maxHp * 0.35;
       if (
-        waveAgeFramesRef.current >= 270 &&
-        feverTimerRef.current <= 0 &&
-        !lockedRoundRef.current &&
-        currentWordRef.current
+        (isLowHp ||
+          (waveAgeFramesRef.current >= 270 &&
+            feverTimerRef.current <= 0 &&
+            !lockedRoundRef.current &&
+            currentWordRef.current))
       ) {
-        const hintLetter = currentWordRef.current.word.slice(0, 2);
-        const bubbleText = `💡 开头是 "${hintLetter}..."`;
+        const bubbleText = isLowHp
+          ? '❤️ 别慌！点红药水满血反击！'
+          : `💡 开头是 "${currentWordRef.current?.word.slice(0, 2) ?? ''}..."`;
         ctx.save();
         ctx.font = '700 12px "Outfit", sans-serif';
         const tw = ctx.measureText(bubbleText).width;
         const bw = tw + 18;
         const bx = Math.max(12, Math.min(LOGICAL_W - bw - 12, pet.x - bw / 2));
         const by = Math.max(16, pet.y - 54 + petBob);
-        ctx.fillStyle = 'rgba(255, 251, 235, 0.96)';
-        ctx.strokeStyle = '#D99B26';
+        ctx.fillStyle = isLowHp ? 'rgba(255, 241, 240, 0.96)' : 'rgba(255, 251, 235, 0.96)';
+        ctx.strokeStyle = isLowHp ? '#D9534F' : '#D99B26';
         ctx.lineWidth = 1.8;
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, 24, 9);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#8F5B0B';
+        ctx.fillStyle = isLowHp ? '#9A251B' : '#8F5B0B';
         ctx.textAlign = 'center';
         ctx.fillText(bubbleText, bx + bw / 2, by + 16);
+        ctx.restore();
+      }
+
+      // Fever Time / 5-Combo Golden Aura ring behind hero!
+      if (inFever || comboRef.current >= 5) {
+        ctx.save();
+        const auraR = inFever ? 42 + Math.sin(now * 0.015) * 4 : 35 + Math.sin(now * 0.01) * 3;
+        ctx.fillStyle = inFever ? 'rgba(255, 224, 102, 0.28)' : 'rgba(126, 224, 129, 0.2)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 26, auraR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = inFever ? '#F4B427' : '#46B37E';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 26, auraR + 4, now * 0.004, now * 0.004 + Math.PI * 2);
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -2147,6 +2339,16 @@ export function MapleHuntView({
         shieldActive: shieldRef.current,
         isAirborne: !p.grounded,
       });
+      if (inFever) {
+        // Sparkling starry crown badge above hero during Fever Time!
+        ctx.font = '800 16px "Outfit", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#FFE066';
+        ctx.strokeStyle = '#9A5208';
+        ctx.lineWidth = 3;
+        ctx.strokeText('★ FEVER ★', p.x, p.y - 70);
+        ctx.fillText('★ FEVER ★', p.x, p.y - 70);
+      }
       ctx.restore();
 
       // LEVEL UP! Golden Pillar Effect
@@ -2254,6 +2456,7 @@ export function MapleHuntView({
     activePet.primaryColor,
     addDamageNum,
     appearance,
+    catchGoldenMimic,
     continent.arenaGrass,
     continent.islandColor,
     continent.islandEdge,
@@ -2302,6 +2505,13 @@ export function MapleHuntView({
     }
 
     if (lockedRoundRef.current) return;
+
+    // Click directly on the escaping Golden Mimic chest!
+    const gmClick = goldenMimicRef.current;
+    if (gmClick && Math.abs(mx - gmClick.x) <= 44 && my >= gmClick.y - 68 && my <= gmClick.y + 18) {
+      catchGoldenMimic();
+      return;
+    }
 
     // Click directly on a monster or its overhead English word badge (pick closest if overlapping)
     let bestMonster: WordMonster | null = null;
@@ -2361,7 +2571,11 @@ export function MapleHuntView({
       expCharms: 0,
       potentialCubes: 0,
       monsterCards: [],
+      mysteryEggs: { meadow: 0, starlight: 0, legendary: 0 },
     };
+    goldenMimicRef.current = null;
+    goldenMimicsCaughtRef.current = 0;
+    goldenMimicSpawnedRef.current = false;
     missedIdsRef.current.clear();
     gameOverRef.current = false;
     lockedRoundRef.current = false;

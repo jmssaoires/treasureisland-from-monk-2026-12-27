@@ -11,9 +11,11 @@ import type {
   EquipmentPotentialLine,
   EquipmentSetId,
   EquipmentTemplate,
+  BonusFlipRewardKind,
   ItemRarity,
   JobId,
   LootDropSummary,
+  LuckyWheelPrizeKind,
   MysteryEggTier,
   MysteryEggsBag,
   OwnedEquipment,
@@ -58,7 +60,12 @@ import {
   TOWER_MILESTONES,
 } from '../data/depthSystemsData';
 import { getCosmeticById } from '../data/partyAtelierData';
-import { getDailyMysteryShopOffers, MYSTERY_EGG_META } from '../data/funGameData';
+import {
+  getDailyMysteryShopOffers,
+  LUCKY_WHEEL_PRIZES,
+  MYSTERY_EGG_META,
+  type LuckyWheelPrizeDef,
+} from '../data/funGameData';
 import {
   getPartnerAffinityInfo,
   getTreehouseFurnitureById,
@@ -337,6 +344,12 @@ export function createInitialRpgState(legacyTotalStars = 0): RpgState {
     shinyPetIds: [],
     totalEggsHatched: 0,
     dailyMysteryShop: { date: '', boughtOfferIds: [] },
+    lastLuckySpinDate: '',
+    totalLuckySpins: 0,
+    goldenMimicsCaught: 0,
+    maxComboEver: 0,
+    previewSupplyUnitIds: [],
+    petPatrol: null,
     onboardingDone: legacyTotalStars > 0,
     activeQuestIds: [
       'q_first_hunt',
@@ -831,10 +844,12 @@ export function grantExpToRpg(
   rpg: RpgState,
   rawExp: number
 ): { rpg: RpgState; leveledUp: boolean; levelsGained: number } {
-  let level = rpg.level;
-  let exp = rpg.exp + Math.max(0, Math.round(rawExp));
-  let apAvailable = rpg.apAvailable;
-  let spAvailable = rpg.spAvailable;
+  let level = Number.isFinite(rpg.level) ? Math.max(1, Math.min(50, Math.floor(rpg.level))) : 1;
+  const baseExp = Number.isFinite(rpg.exp) ? Math.max(0, rpg.exp) : 0;
+  const safeGain = Number.isFinite(rawExp) ? Math.max(0, Math.round(rawExp)) : 0;
+  let exp = baseExp + safeGain;
+  let apAvailable = Number.isFinite(rpg.apAvailable) ? Math.max(0, rpg.apAvailable) : 0;
+  let spAvailable = Number.isFinite(rpg.spAvailable) ? Math.max(0, rpg.spAvailable) : 0;
   let levelsGained = 0;
 
   while (exp >= expRequiredForLevel(level) && level < 50) {
@@ -3113,6 +3128,289 @@ export function buyDailyMysteryShopOffer(
     message,
   };
 }
+
+/* ── Round 2 Engines: Daily Lucky Wheel, Bonus Flip, Preview Supply, Stickers ─ */
+
+export function spinDailyLuckyWheel(
+  progress: PlayerProgress,
+  todayStr = getLocalDateString()
+): {
+  ok: boolean;
+  reason?: string;
+  prize?: LuckyWheelPrizeDef;
+  prizeIndex?: number;
+  progress: PlayerProgress;
+} {
+  if (progress.rpg.lastLuckySpinDate === todayStr) {
+    return { ok: false, reason: '今天的免费星光转盘已经转过啦，明天再来试手气吧！', progress };
+  }
+
+  const totalWeight = LUCKY_WHEEL_PRIZES.reduce((sum, p) => sum + p.weight, 0);
+  let r = Math.random() * totalWeight;
+  let pickedIndex = 0;
+  for (let i = 0; i < LUCKY_WHEEL_PRIZES.length; i++) {
+    r -= LUCKY_WHEEL_PRIZES[i].weight;
+    if (r <= 0) {
+      pickedIndex = i;
+      break;
+    }
+  }
+  const prize = LUCKY_WHEEL_PRIZES[pickedIndex] ?? LUCKY_WHEEL_PRIZES[0];
+
+  let nextCoins = progress.coins;
+  let nextConsumables = { ...progress.rpg.consumables };
+  let nextEggs: MysteryEggsBag = {
+    ...(progress.rpg.mysteryEggs ?? { meadow: 0, starlight: 0, legendary: 0 }),
+  };
+
+  switch (prize.id as LuckyWheelPrizeKind) {
+    case 'coins_50':
+      nextCoins += 50;
+      break;
+    case 'coins_120':
+      nextCoins += 120;
+      break;
+    case 'biscuits_2':
+      nextConsumables.petBiscuit = (nextConsumables.petBiscuit ?? 0) + 2;
+      break;
+    case 'exp_charm_1':
+      nextConsumables.expCharm = (nextConsumables.expCharm ?? 0) + 1;
+      break;
+    case 'cube_1':
+      nextConsumables.potentialCube = (nextConsumables.potentialCube ?? 0) + 1;
+      break;
+    case 'egg_meadow':
+      nextEggs.meadow += 1;
+      break;
+    case 'egg_starlight':
+      nextEggs.starlight += 1;
+      break;
+  }
+
+  return {
+    ok: true,
+    prize,
+    prizeIndex: pickedIndex,
+    progress: {
+      ...progress,
+      coins: nextCoins,
+      rpg: {
+        ...progress.rpg,
+        lastLuckySpinDate: todayStr,
+        totalLuckySpins: (progress.rpg.totalLuckySpins ?? 0) + 1,
+        consumables: nextConsumables,
+        mysteryEggs: nextEggs,
+      },
+    },
+  };
+}
+
+export function claimBonusFlipReward(
+  progress: PlayerProgress,
+  kind: BonusFlipRewardKind,
+  amount: number
+): PlayerProgress {
+  let nextCoins = progress.coins;
+  const nextConsumables = { ...progress.rpg.consumables };
+  const nextEggs: MysteryEggsBag = {
+    ...(progress.rpg.mysteryEggs ?? { meadow: 0, starlight: 0, legendary: 0 }),
+  };
+
+  const safeAmount = Number.isFinite(amount) ? Math.max(0, Math.floor(amount)) : 0;
+  if (kind === 'coins') {
+    nextCoins += safeAmount;
+  } else if (kind === 'biscuits') {
+    nextConsumables.petBiscuit = (nextConsumables.petBiscuit ?? 0) + safeAmount;
+  } else if (kind === 'exp_charm') {
+    nextConsumables.expCharm = (nextConsumables.expCharm ?? 0) + safeAmount;
+  } else if (kind === 'star_scroll') {
+    nextConsumables.starScroll = (nextConsumables.starScroll ?? 0) + safeAmount;
+  } else if (kind === 'egg_meadow') {
+    nextEggs.meadow += safeAmount;
+  }
+
+  return {
+    ...progress,
+    coins: nextCoins,
+    rpg: {
+      ...progress.rpg,
+      consumables: nextConsumables,
+      mysteryEggs: nextEggs,
+    },
+  };
+}
+
+export function claimPreviewSupplyBiscuit(
+  progress: PlayerProgress,
+  unitId: string
+): { ok: boolean; progress: PlayerProgress } {
+  const claimed = progress.rpg.previewSupplyUnitIds ?? [];
+  if (claimed.includes(unitId)) {
+    return { ok: false, progress };
+  }
+  return {
+    ok: true,
+    progress: {
+      ...progress,
+      rpg: {
+        ...progress.rpg,
+        previewSupplyUnitIds: [...claimed, unitId],
+        consumables: {
+          ...progress.rpg.consumables,
+          petBiscuit: (progress.rpg.consumables.petBiscuit ?? 0) + 1,
+        },
+      },
+    },
+  };
+}
+
+export function computeUnlockedStickerIds(progress: PlayerProgress): Set<string> {
+  const set = new Set<string>();
+  const rpg = progress.rpg;
+  const totalEggs = rpg.totalEggsHatched ?? 0;
+  const maxCombo = rpg.maxComboEver ?? 0;
+  const has3Star = Object.values(progress.unitStars).some((s) => s >= 3);
+  const mistPurified = rpg.mistPurification?.purifiedTotal ?? 0;
+  const checkInCount = Math.max(
+    rpg.learningAnalytics?.bestStreakDays ?? 0,
+    rpg.learningAnalytics?.streakDays ?? 0
+  );
+  const teaChatsCount = Math.max(
+    rpg.totals.teaChatsCompleted ?? 0,
+    rpg.treehouse?.teaChatsCompletedIds?.length ?? 0
+  );
+
+  if (totalEggs >= 1) set.add('first_egg');
+  if ((rpg.shinyPetIds?.length ?? 0) >= 1) set.add('shiny_pal');
+  if ((rpg.goldenMimicsCaught ?? 0) >= 1) set.add('mimic_catcher');
+  if (maxCombo >= 5) set.add('combo_5');
+  if (maxCombo >= 10) set.add('combo_10');
+  if ((rpg.totalLuckySpins ?? 0) >= 1) set.add('wheel_spinner');
+  if (totalEggs >= 5) set.add('egg_collector_5');
+  if (has3Star) set.add('boss_breaker');
+  if (teaChatsCount >= 1) set.add('treehouse_friend');
+  if (mistPurified >= 3) set.add('mist_hero');
+  if ((rpg.unlockedCosmetics?.length ?? 0) >= 2) set.add('fashion_star');
+  if (checkInCount >= 3) set.add('daily_3');
+  return set;
+}
+
+export function startPetPatrol(
+  progress: PlayerProgress,
+  petId: string,
+  durationMin: 2 | 10 = 2,
+  nowMs = Date.now()
+): { ok: boolean; reason?: string; progress: PlayerProgress } {
+  const prev = progress.rpg.petPatrol;
+  if (prev && prev.petId && prev.startedAtMs > 0 && prev.durationMin > 0) {
+    return { ok: false, reason: '已经有灵伴正在浮岛巡逻中啦，等ta带宝箱回来再出发吧！', progress };
+  }
+  if (!progress.unlockedPets.includes(petId)) {
+    return { ok: false, reason: '请先解锁这只灵伴后再派ta去巡逻哦。', progress };
+  }
+  return {
+    ok: true,
+    progress: {
+      ...progress,
+      rpg: {
+        ...progress.rpg,
+        petPatrol: {
+          petId,
+          startedAtMs: nowMs,
+          durationMin,
+          totalPatrols: prev?.totalPatrols ?? 0,
+        },
+      },
+    },
+  };
+}
+
+export function claimPetPatrolReward(
+  progress: PlayerProgress,
+  nowMs = Date.now()
+): {
+  ok: boolean;
+  reason?: string;
+  earnedCoins: number;
+  earnedBiscuits: number;
+  eggTier?: 'meadow' | 'starlight';
+  summary?: string;
+  progress: PlayerProgress;
+} {
+  const patrol = progress.rpg.petPatrol;
+  if (!patrol || !patrol.petId || patrol.startedAtMs <= 0 || patrol.durationMin <= 0) {
+    return {
+      ok: false,
+      reason: '目前没有正在进行的巡逻任务。',
+      earnedCoins: 0,
+      earnedBiscuits: 0,
+      progress,
+    };
+  }
+  const endMs = patrol.startedAtMs + patrol.durationMin * 60 * 1000;
+  if (nowMs < endMs) {
+    const remainSec = Math.ceil((endMs - nowMs) / 1000);
+    return {
+      ok: false,
+      reason: `灵伴还在寻宝途中，再等 ${remainSec} 秒就带着礼物回来啦！`,
+      earnedCoins: 0,
+      earnedBiscuits: 0,
+      progress,
+    };
+  }
+
+  const isLong = patrol.durationMin >= 10;
+  const earnedCoins = isLong
+    ? 110 + Math.floor(Math.random() * 71)
+    : 40 + Math.floor(Math.random() * 31);
+  const earnedBiscuits = isLong
+    ? 2 + (Math.random() < 0.5 ? 1 : 0)
+    : 1 + (Math.random() < 0.45 ? 1 : 0);
+
+  let eggTier: 'meadow' | 'starlight' | undefined;
+  if (isLong) {
+    eggTier = Math.random() < 0.4 ? 'starlight' : 'meadow';
+  } else if (Math.random() < 0.35) {
+    eggTier = 'meadow';
+  }
+
+  const prevEggs = progress.rpg.mysteryEggs ?? { meadow: 0, starlight: 0, legendary: 0 };
+  const nextEggs = {
+    ...prevEggs,
+    ...(eggTier ? { [eggTier]: (prevEggs[eggTier] ?? 0) + 1 } : {}),
+  };
+
+  const parts = [`${earnedCoins} 枫币`, `${earnedBiscuits} 块星光饼干`];
+  if (eggTier === 'starlight') parts.push('1 枚稀有星光魔蛋');
+  else if (eggTier === 'meadow') parts.push('1 枚草甸魔宠蛋');
+
+  return {
+    ok: true,
+    earnedCoins,
+    earnedBiscuits,
+    eggTier,
+    summary: `巡逻大丰收！带回了 ${parts.join('、')}！`,
+    progress: {
+      ...progress,
+      coins: progress.coins + earnedCoins,
+      rpg: {
+        ...progress.rpg,
+        consumables: {
+          ...progress.rpg.consumables,
+          petBiscuit: (progress.rpg.consumables.petBiscuit ?? 0) + earnedBiscuits,
+        },
+        mysteryEggs: nextEggs,
+        petPatrol: {
+          petId: '',
+          startedAtMs: 0,
+          durationMin: 0,
+          totalPatrols: (patrol.totalPatrols ?? 0) + 1,
+        },
+      },
+    },
+  };
+}
+
 
 
 

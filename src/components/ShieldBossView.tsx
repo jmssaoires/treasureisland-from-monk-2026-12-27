@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Delete, HelpCircle, Shield, Volume2 } from 'lucide-react';
+import { ArrowLeft, Delete, HelpCircle, Shield, Sparkles, Volume2 } from 'lucide-react';
 import type { CompanionPet, ContinentTheme, UnitData, VocabEntry } from '../types';
 import { audioEngine, speakEnglish } from '../utils/audio';
 import { pickBossWords } from '../utils/curriculum';
 import { isMeaningConflicting } from '../utils/repoParser';
+import { BOSS_SHIELD_BREAK_TAUNTS, BOSS_WRONG_TAUNTS } from '../data/funGameData';
 import { ShieldFortressSvg } from './PetAvatar';
 
 interface ShieldBossViewProps {
@@ -86,6 +87,8 @@ export function ShieldBossView({
   const [wrongCount, setWrongCount] = useState(0);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [cracking, setCracking] = useState(false);
+  const [bossLine, setBossLine] = useState('“哼哼，我的五层星盾可是打不破的！”');
+  const [petHintTip, setPetHintTip] = useState<string | null>(null);
 
   const crackingRef = useRef(false);
   const wrongCountRef = useRef(0);
@@ -195,14 +198,21 @@ export function ShieldBossView({
       setTypedWord('');
     }
     setFeedback(null);
+    setPetHintTip(null);
   }, [layerIndex, sentenceTokens, speechRate, targetWord.word]);
 
   const advanceLayer = useCallback(() => {
     if (crackingRef.current) return;
     crackingRef.current = true;
+    audioEngine.playShieldCrack();
     audioEngine.playShieldBreak();
     setCracking(true);
-    setFeedback({ type: 'ok', text: `第 ${layerIndex + 1} 层护盾已击破！` });
+    setPetHintTip(null);
+    setBossLine(
+      BOSS_SHIELD_BREAK_TAUNTS[layerIndex % BOSS_SHIELD_BREAK_TAUNTS.length] ??
+        '“哎呀！护盾裂开啦！”'
+    );
+    setFeedback({ type: 'ok', text: `咔嚓！第 ${layerIndex + 1} 层护盾已击破！` });
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       if (layerIndex >= 4) {
@@ -227,10 +237,24 @@ export function ShieldBossView({
       audioEngine.playWrong();
       wrongCountRef.current += 1;
       setWrongCount(wrongCountRef.current);
+      setBossLine(
+        BOSS_WRONG_TAUNTS[wrongCountRef.current % BOSS_WRONG_TAUNTS.length] ??
+          '“嘿嘿，护盾弹一下！”'
+      );
+      if (layerIndex === 0) {
+        setPetHintTip(`${activePet.name} 眨眼提示：缺少的是「${missingLetter.toUpperCase()}」附近的字母！`);
+      } else if (layerIndex === 4) {
+        const preview = cleanWord.slice(0, Math.min(2, cleanWord.length)).toUpperCase();
+        setPetHintTip(`${activePet.name} 偷偷闪烁：开头是「${preview}...」，共 ${cleanWord.length} 个字母！`);
+      } else if (layerIndex === 3) {
+        setPetHintTip(`${activePet.name} 提醒：第一个词是「${sentenceTokens[0] ?? ''}」哦！`);
+      } else {
+        setPetHintTip(`${activePet.name} 加油：再听一遍读音，首字母是「${cleanWord[0]?.toUpperCase() ?? ''}」！`);
+      }
       onWrong(targetWord);
-      setFeedback({ type: 'err', text: `${msg}（已记入错题本）` });
+      setFeedback({ type: 'err', text: `${msg}（已躲进「悬赏榜」等你双倍抓捕）` });
     },
-    [onWrong, targetWord]
+    [activePet.name, cleanWord, layerIndex, missingLetter, onWrong, sentenceTokens, targetWord]
   );
 
   const handleLayer1Choice = useCallback(
@@ -310,7 +334,9 @@ export function ShieldBossView({
       speakEnglish(targetWord.word, speechRate);
       setFeedback({
         type: 'ok',
-        text: `提示：单词首字母为 ${cleanWord[0].toUpperCase()}，共 ${cleanWord.length} 个字母`,
+        text: cleanWord
+          ? `提示：单词首字母为 ${cleanWord[0].toUpperCase()}，共 ${cleanWord.length} 个字母`
+          : '提示：先点击上方「听读音」，再拼出完整内容吧',
       });
     } else if (layerIndex === 3) {
       setFeedback({
@@ -398,6 +424,10 @@ export function ShieldBossView({
               accentColor={continent.accentColor}
             />
           </div>
+          <div className="mt-2.5 w-full rounded-xl border border-[#E6D6B8] bg-[#FFFBF2] px-3 py-2 text-xs font-bold leading-snug text-[#7A4A10]">
+            <span className="text-[11px] font-extrabold text-[#B86A12]">要塞守卫：</span>
+            {bossLine}
+          </div>
           <p className="mt-2 font-display text-base font-bold text-[#1D2E25] tabular-nums">
             剩余 {layersRemaining} 层护盾
           </p>
@@ -417,6 +447,12 @@ export function ShieldBossView({
               </span>
             ))}
           </div>
+          {petHintTip && (
+            <div className="animate-pop-in mt-3 w-full rounded-xl border border-[#B9E2C7] bg-[#EFFAF3] px-3 py-2 text-left text-[11px] font-bold text-[#176442]">
+              <Sparkles className="mr-1 inline h-3.5 w-3.5 text-[#1F8A5B]" />
+              {petHintTip}
+            </div>
+          )}
         </aside>
 
         <section className="flex flex-col justify-between rounded-2xl border border-[#D7E2D6] bg-white p-6">

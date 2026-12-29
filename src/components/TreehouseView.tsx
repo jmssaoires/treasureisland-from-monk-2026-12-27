@@ -14,7 +14,9 @@ import {
   Lock,
   MessageCircle,
   Mic,
+  Music,
   Palette,
+  ShoppingBag,
   Sparkles,
   Store,
   Volume2,
@@ -59,8 +61,21 @@ import { VoiceChantModal } from './VoiceChantModal';
 import { FurnitureIcon, MaterialIcon, ScenicBackdropImage } from './GameItemIcon';
 import { TreehouseAiChatPanel } from './TreehouseAiChatPanel';
 import { ILLUSTRATED_ASSETS, PARTNER_PORTRAIT_URLS } from '../data/illustratedAssets';
+import {
+  MAGIC_CAULDRON_BREWS,
+  TREEHOUSE_JUKEBOX_TRACKS,
+  countTotalMysteryEggs,
+  getDailyMysteryShopOffers,
+} from '../data/funGameData';
 
-export type TreehouseTab = 'tea' | 'ai_chat' | 'cafe' | 'story' | 'decorate' | 'collection';
+export type TreehouseTab =
+  | 'tea'
+  | 'ai_chat'
+  | 'cafe'
+  | 'mystery_shop'
+  | 'story'
+  | 'decorate'
+  | 'collection';
 type TeaSessionPhase = 'dialogue' | 'speak_bonus' | 'summary';
 
 export interface TeaChatCompletePayload {
@@ -111,6 +126,9 @@ interface TreehouseViewProps {
   onUnlockCafeDish: (dishId: string) => { ok: boolean; reason?: string };
   onCompleteCafeShift: (payload: CafeShiftCompletePayload) => CafeShiftCompleteSummary;
   onAiChatReward?: (partnerId: PartnerId, score: number, isVoice?: boolean) => void;
+  onBuyMysteryShopOffer?: (offerId: string) => { ok: boolean; reason?: string; message?: string };
+  onOpenPetHub?: () => void;
+  onSwitchBgmTrack?: (continentId: string) => void;
   initialTab?: TreehouseTab;
 }
 
@@ -161,9 +179,14 @@ export function TreehouseView({
   onUnlockCafeDish,
   onCompleteCafeShift,
   onAiChatReward,
+  onBuyMysteryShopOffer,
+  onOpenPetHub,
+  onSwitchBgmTrack,
   initialTab,
 }: TreehouseViewProps) {
   const [tab, setTab] = useState<TreehouseTab>(initialTab ?? 'tea');
+  const [jukeboxIdx, setJukeboxIdx] = useState(0);
+  const [cauldronBrew, setCauldronBrew] = useState<(typeof MAGIC_CAULDRON_BREWS)[number] | null>(null);
   useEffect(() => {
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
@@ -554,6 +577,93 @@ export function TreehouseView({
             </button>
           </div>
         )}
+
+        {/* Secret Base Interactive Toys Strip (Jukebox + Magic Cauldron + Egg Hatcher) */}
+        {!photoMode && (
+          <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => {
+                const nextIdx = (jukeboxIdx + 1) % TREEHOUSE_JUKEBOX_TRACKS.length;
+                setJukeboxIdx(nextIdx);
+                const track = TREEHOUSE_JUKEBOX_TRACKS[nextIdx];
+                onSwitchBgmTrack?.(track.id);
+                audioEngine.playClick();
+                showNotice(`🎵 点唱机已切换：「${track.name}」（${track.vibe}）`, 'ok');
+              }}
+              className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#D7E2D6] bg-white px-3.5 py-2 text-left transition-colors hover:border-[#1F8A5B] hover:bg-[#F5FBF7]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Music className="h-4 w-4 shrink-0 text-[#1F8A5B]" />
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-extrabold text-[#1D2E25]">
+                    点唱机切歌 · {TREEHOUSE_JUKEBOX_TRACKS[jukeboxIdx].name}
+                  </div>
+                  <div className="text-[11px] text-[#586B60]">点我切换 5 首树屋治愈 BGM</div>
+                </div>
+              </div>
+              <span className="shrink-0 whitespace-nowrap text-[11px] font-bold text-[#1F8A5B]">
+                换曲
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const brew =
+                  MAGIC_CAULDRON_BREWS[Math.floor(Math.random() * MAGIC_CAULDRON_BREWS.length)];
+                setCauldronBrew(brew);
+                audioEngine.playBubblePop();
+                speakEnglish(brew.en, speechRate);
+                showNotice(`🧪 魔法泡泡锅沸腾啦！调制出「${brew.name}」：${brew.zh}`, 'ok');
+              }}
+              className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#DFD2EE] bg-[#FAF6FE] px-3.5 py-2 text-left transition-colors hover:border-[#7B4FA6]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Sparkles className="h-4 w-4 shrink-0 text-[#7B4FA6]" />
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-extrabold text-[#2D2042]">
+                    {cauldronBrew ? `泡泡锅：${cauldronBrew.name}` : '魔法泡泡锅 · 调制彩蛋'}
+                  </div>
+                  <div className="text-[11px] text-[#66567A]">
+                    {cauldronBrew ? cauldronBrew.en : '点我冒泡泡、听趣味英语惊呼！'}
+                  </div>
+                </div>
+              </div>
+              <span className="shrink-0 whitespace-nowrap text-[11px] font-bold text-[#7B4FA6]">
+                熬煮
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.playClick();
+                onOpenPetHub?.();
+              }}
+              className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#E8CFA0] bg-[#FFFBF0] px-3.5 py-2 text-left transition-colors hover:border-[#D98218]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Gift className="h-4 w-4 shrink-0 text-[#D98218]" />
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-extrabold text-[#5E3E0D]">
+                    神秘魔宠蛋孵化台
+                  </div>
+                  <div className="text-[11px] text-[#8A6A34] tabular-nums">
+                    {countTotalMysteryEggs(rpg.mysteryEggs) > 0
+                      ? `待孵化 ${countTotalMysteryEggs(rpg.mysteryEggs)} 枚 · 冲刺闪光萌宠！`
+                      : '查看已孵出的灵伴与闪光图鉴'}
+                  </div>
+                </div>
+              </div>
+              <span className="shrink-0 whitespace-nowrap rounded-lg bg-[#D98218] px-2.5 py-1 text-[11px] font-extrabold text-white">
+                {countTotalMysteryEggs(rpg.mysteryEggs) > 0
+                  ? `去敲蛋 (${countTotalMysteryEggs(rpg.mysteryEggs)})`
+                  : '进蛋屋'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ── Inline Notice Banner ──────────────────────────────────────────── */}
@@ -584,6 +694,7 @@ export function TreehouseView({
               { id: 'tea', label: '伙伴英语喝茶', icon: Coffee },
               { id: 'ai_chat', label: 'AI 自由英语聊', icon: MessageCircle },
               { id: 'cafe', label: '星光英语小铺', icon: Store },
+              { id: 'mystery_shop', label: '每日神秘商店', icon: ShoppingBag },
               { id: 'story', label: '伙伴剧情小剧场', icon: Heart },
               { id: 'decorate', label: '家具工坊与布置', icon: Palette },
               { id: 'collection', label: '手办展柜与英语手账', icon: BookOpen },
@@ -1964,6 +2075,110 @@ export function TreehouseView({
           onShowNotice={showNotice}
         />
       )}
+
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* TAB: DAILY MYSTERY SHOP (Rotating Flash Deals)                     */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {!activeScenario && tab === 'mystery_shop' && (() => {
+        const offers = getDailyMysteryShopOffers(today);
+        const shopState =
+          rpg.dailyMysteryShop?.date === today
+            ? rpg.dailyMysteryShop
+            : { date: today, boughtOfferIds: [] };
+        return (
+          <section className="mt-5 rounded-2xl border border-[#E6CFA0] bg-[#FFFDF6] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <ShoppingBag className="h-5 w-5 text-[#D98218]" />
+                  <h2 className="font-display text-lg font-extrabold text-[#1D2E25]">
+                    树屋 · 每日神秘商店
+                  </h2>
+                  <span className="rounded-lg bg-[#FFF2CC] px-2 py-0.5 text-[11px] font-extrabold text-[#9A5B06] tabular-nums">
+                    今日批次 {today}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[#586B60]">
+                  每天零点自动刷新 4 件限时惊喜：含 1 件免材料特惠装扮、神秘魔宠蛋、饼干大餐与冒险礼袋！
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#E8D5A8] bg-white px-3.5 py-2 text-xs font-extrabold text-[#9A5B13] tabular-nums">
+                当前枫币：{coins}
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {offers.map((offer) => {
+                const bought = shopState.boughtOfferIds.includes(offer.id);
+                const alreadyOwnedCosmetic =
+                  offer.kind === 'cosmetic' &&
+                  Boolean(offer.cosmeticId && rpg.unlockedCosmetics.includes(offer.cosmeticId));
+                const canAfford = coins >= offer.priceCoins;
+                const disabled = bought || alreadyOwnedCosmetic || !canAfford || !onBuyMysteryShopOffer;
+                return (
+                  <article
+                    key={offer.id}
+                    className={`flex flex-col justify-between rounded-2xl border-2 bg-white p-4 transition ${
+                      bought || alreadyOwnedCosmetic ? 'border-[#E2E8E1] opacity-75' : 'border-[#EBD9B4]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="rounded-md px-2 py-0.5 text-[10px] font-extrabold text-white"
+                          style={{ backgroundColor: offer.accentColor }}
+                        >
+                          {offer.badge}
+                        </span>
+                        <span className="text-sm font-extrabold text-[#B06C14] tabular-nums">
+                          {offer.priceCoins} 枫币
+                        </span>
+                      </div>
+                      <h3 className="mt-2 font-display text-base font-extrabold text-[#1D2E25]">
+                        {offer.name}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[#586B60]">{offer.subtitle}</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        if (!onBuyMysteryShopOffer) return;
+                        const res = onBuyMysteryShopOffer(offer.id);
+                        if (res.ok) {
+                          audioEngine.playVictory();
+                          showNotice(res.message ?? `已抢购「${offer.name}」！`, 'ok');
+                        } else {
+                          audioEngine.playClick();
+                          showNotice(res.reason ?? '暂时无法购买', 'warn');
+                        }
+                      }}
+                      className={`mt-4 min-h-[44px] w-full rounded-xl text-xs font-extrabold transition ${
+                        bought
+                          ? 'bg-[#EAF2EC] text-[#586B60]'
+                          : alreadyOwnedCosmetic
+                          ? 'bg-[#EEF2F5] text-[#586B60]'
+                          : canAfford
+                          ? 'bg-[#D98218] text-white hover:bg-[#BF6F0E]'
+                          : 'cursor-not-allowed bg-[#E8ECE7] text-[#8B9D92]'
+                      }`}
+                    >
+                      {bought
+                        ? '今日已抢购 ✓'
+                        : alreadyOwnedCosmetic
+                        ? '已拥有此装扮'
+                        : canAfford
+                        ? `立刻抢购（${offer.priceCoins} 枫币）`
+                        : `还差 ${offer.priceCoins - coins} 枫币`}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ── Optional AI Voice Speaking Bonus Modal ────────────────────────── */}
       {activeScenario && (

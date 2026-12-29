@@ -7,12 +7,14 @@ import {
   Coins,
   Eye,
   EyeOff,
+  Sparkles,
   Volume2,
   XCircle,
 } from 'lucide-react';
 import type { CompanionPet, ContinentTheme, UnitData } from '../types';
 import { audioEngine, speakEnglish } from '../utils/audio';
 import { computeGrammarReward } from '../utils/curriculum';
+import { COMPANION_QUIZ_REACTIONS } from '../data/funGameData';
 
 interface ReadingQuestViewProps {
   unit: UnitData;
@@ -112,7 +114,7 @@ export function ReadingQuestView({
           </button>
           <div>
             <p className="text-xs text-[#586B60] tabular-nums">
-              {unit.code} · {reading.kindLabel}闯关 · 第 {index + 1}/{questions.length} 题
+              {unit.code} · {reading.kindLabel}故事侦探 · 星光线索 {index + 1}/{questions.length}
             </p>
             <h1 className="font-display text-base font-bold text-[#1D2E25]">{reading.title}</h1>
           </div>
@@ -264,11 +266,19 @@ export function ReadingQuestView({
               }`}
             >
               <p
-                className={`text-sm font-bold ${isCorrect ? 'text-[#176442]' : 'text-[#9A2F20]'}`}
+                className={`flex items-center gap-1.5 text-sm font-bold ${
+                  isCorrect ? 'text-[#176442]' : 'text-[#9A2F20]'
+                }`}
               >
-                {isCorrect ? '理解准确！' : '看看原文线索：'}
+                <Sparkles className="h-4 w-4 shrink-0" />
+                <span>
+                  {activePet.name}：
+                  {isCorrect
+                    ? COMPANION_QUIZ_REACTIONS.correct[index % COMPANION_QUIZ_REACTIONS.correct.length]
+                    : COMPANION_QUIZ_REACTIONS.wrong[index % COMPANION_QUIZ_REACTIONS.wrong.length]}
+                </span>
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-[#334A3C]">{current.explanation}</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#334A3C]">{current.explanation}</p>
               <button
                 type="button"
                 onClick={handleNext}

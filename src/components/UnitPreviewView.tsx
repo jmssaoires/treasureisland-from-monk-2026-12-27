@@ -18,7 +18,7 @@ import type {
   PronunciationEvalResult,
   UnitData,
 } from '../types';
-import { speakEnglish } from '../utils/audio';
+import { audioEngine, speakEnglish } from '../utils/audio';
 import { buildWordWaves, getUnitCoverageSummary, getWaveKey } from '../utils/curriculum';
 import { PRONUNCIATION_POWER_TABLE } from '../utils/speakingApi';
 import { VoiceChantModal } from './VoiceChantModal';
@@ -41,6 +41,8 @@ interface UnitPreviewViewProps {
   onStartReading: () => void;
   onStartPhonics: () => void;
   onSpeakingReward?: (result: PronunciationEvalResult) => void;
+  hasClaimedSupply?: boolean;
+  onClaimSupplyBiscuit?: () => boolean;
 }
 
 export function UnitPreviewView({
@@ -59,6 +61,8 @@ export function UnitPreviewView({
   onStartReading,
   onStartPhonics,
   onSpeakingReward,
+  hasClaimedSupply = false,
+  onClaimSupplyBiscuit,
 }: UnitPreviewViewProps) {
   const waves = useMemo(() => buildWordWaves(unit.words, 10), [unit.words]);
   const summary = useMemo(() => getUnitCoverageSummary(unit), [unit]);
@@ -71,12 +75,34 @@ export function UnitPreviewView({
     mode: 'word' | 'sentence';
   } | null>(null);
   const [speakToast, setSpeakToast] = useState<string | null>(null);
+  const [flippedWordIds, setFlippedWordIds] = useState<string[]>([]);
+  const [supplyClaimedLocal, setSupplyClaimedLocal] = useState(false);
 
   useEffect(() => {
     setSelectedWaveIdx(0);
     setVoiceTarget(null);
     setSpeakToast(null);
+    setFlippedWordIds([]);
+    setSupplyClaimedLocal(false);
   }, [unit.id]);
+
+  const supplyDone = hasClaimedSupply || supplyClaimedLocal;
+
+  const handleFlipWordCard = (wordId: string, wordText: string) => {
+    audioEngine.playCardFlip();
+    speakEnglish(wordText, speechRate);
+    if (flippedWordIds.includes(wordId)) return;
+    const next = [...flippedWordIds, wordId];
+    setFlippedWordIds(next);
+    if (next.length === 3 && !supplyDone && onClaimSupplyBiscuit) {
+      const ok = onClaimSupplyBiscuit();
+      if (ok) {
+        setSupplyClaimedLocal(true);
+        audioEngine.playConfettiFanfare();
+        setSpeakToast('🎉 行前寻宝成功！翻开 3 张词卡，免费领到「星光宠物饼干 ×1」！');
+      }
+    }
+  };
 
   const safeWaveIdx = Math.min(selectedWaveIdx, Math.max(0, waves.length - 1));
   const grammarDone = Boolean(progress.grammarCleared[unit.id]);
@@ -375,75 +401,122 @@ export function UnitPreviewView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-[#1D2E25]">
                 {waves.length > 1
-                  ? `${waves[safeWaveIdx].label} 词表（${currentWaveWords.length} 词条）`
-                  : `核心词汇表（${unit.words.length} 词）`}
+                  ? `${waves[safeWaveIdx].label} 词卡寻宝（${currentWaveWords.length} 词条）`
+                  : `互动翻牌认词（${unit.words.length} 词）`}
               </h2>
-              {summary.isFull && (
+              {onClaimSupplyBiscuit ? (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-extrabold tabular-nums ${
+                    supplyDone
+                      ? 'border-[#B9E2C7] bg-[#EDF7E8] text-[#176442]'
+                      : 'border-[#E6C58E] bg-[#FFF8E4] text-[#9A5208]'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>
+                    {supplyDone
+                      ? '✓ 已领行前补给：星光宠物饼干 ×1'
+                      : `翻 3 张听音领饼干：${Math.min(3, flippedWordIds.length)} / 3`}
+                  </span>
+                </span>
+              ) : summary.isFull ? (
                 <span className="text-xs text-[#586B60]">
                   加粗词为课标重点词（依据人教版 2024 新教材）
                 </span>
-              )}
+              ) : null}
             </div>
+            <p className="mt-1 text-xs text-[#586B60]">
+              点任意一张词卡就能翻面听读音 + 看中文例句，先把难词变成你的冒险小道具！
+            </p>
 
-            <div className="mt-4 divide-y divide-[#ECF1EB]">
-              {currentWaveWords.map((w) => (
-                <div
-                  key={w.id}
-                  className="grid gap-2 py-3 sm:grid-cols-[210px_1fr_88px] sm:items-center"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-baseline gap-2">
-                      <span
-                        className={`font-display text-base text-[#1D2E25] ${
-                          w.core ? 'font-extrabold' : 'font-semibold'
-                        }`}
-                      >
-                        {w.word}
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {currentWaveWords.map((w) => {
+                const isFlipped = flippedWordIds.includes(w.id);
+                return (
+                  <div
+                    key={w.id}
+                    className={`flex min-h-[124px] flex-col justify-between rounded-2xl border-2 p-4 transition-all ${
+                      isFlipped
+                        ? 'border-[#1F8A5B] bg-[#F3FAF5] shadow-2xs'
+                        : 'border-[#DCE5DA] bg-[#FCFDFB] hover:border-[#E6B85C] hover:bg-[#FFFBF2]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleFlipWordCard(w.id, w.word)}
+                      className="flex flex-1 flex-col justify-between text-left"
+                    >
+                      {isFlipped ? (
+                        <div>
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <span className="font-display text-base font-extrabold text-[#176442]">
+                              {w.word}
+                            </span>
+                            <span className="text-[11px] font-bold text-[#1F8A5B]">已翻开 ✓</span>
+                          </div>
+                          <p className="mt-1 text-sm font-bold text-[#1D2E25]">{w.meaning}</p>
+                          <p className="mt-1 text-xs leading-snug text-[#586B60]">
+                            {w.exampleEn} — {w.exampleZh}
+                          </p>
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <span
+                              className={`font-display text-lg text-[#1D2E25] ${
+                                w.core ? 'font-extrabold' : 'font-bold'
+                              }`}
+                            >
+                              {w.word}
+                            </span>
+                            <span className="shrink-0 text-[11px] font-bold text-[#B86A12]">
+                              点我翻面
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#6B7E72]">
+                            {w.pos && <span>{w.pos}</span>}
+                            {w.phonetic && <span>{w.phonetic}</span>}
+                            {w.note && <span className="text-[#9A6512]">({w.note})</span>}
+                          </div>
+                        </div>
+                      )}
+                    </button>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#E6ECE5] pt-2.5">
+                      <span className="text-[11px] font-medium text-[#6B7E72]">
+                        {isFlipped ? '再点可重听读音' : '翻面揭晓中文与例句'}
                       </span>
-                      {w.pos && <span className="text-xs text-[#586B60]">{w.pos}</span>}
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => speakEnglish(w.word, speechRate)}
+                          aria-label={`朗读 ${w.word}`}
+                          title="听示范发音"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#D7E2D6] bg-white text-[#1F8A5B] transition-colors hover:bg-[#EDF7E8]"
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVoiceTarget({
+                              text: w.word,
+                              phonetic: w.phonetic,
+                              meaningZh: w.meaning,
+                              mode: w.word.trim().includes(' ') ? 'sentence' : 'word',
+                            })
+                          }
+                          aria-label={`AI 口语评测 ${w.word}`}
+                          title="AI 发音打分赢枫币"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E6B85C] bg-[#FFF8E4] text-[#9A6512] transition-colors hover:bg-[#FCEEC5]"
+                        >
+                          <Mic className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B7E72]">
-                      {w.phonetic && <span>{w.phonetic}</span>}
-                      {w.note && <span className="text-[#9A6512]">({w.note})</span>}
-                    </div>
                   </div>
-
-                  <div>
-                    <p className="text-sm font-semibold text-[#1D2E25]">{w.meaning}</p>
-                    <p className="mt-0.5 text-xs text-[#586B60]">
-                      {w.exampleEn} — {w.exampleZh}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => speakEnglish(w.word, speechRate)}
-                      aria-label={`朗读 ${w.word}`}
-                      title="听示范发音"
-                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#D7E2D6] text-[#1F8A5B] transition-colors hover:bg-[#EDF7E8]"
-                    >
-                      <Volume2 className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVoiceTarget({
-                          text: w.word,
-                          phonetic: w.phonetic,
-                          meaningZh: w.meaning,
-                          mode: w.word.trim().includes(' ') ? 'sentence' : 'word',
-                        })
-                      }
-                      aria-label={`AI 口语评测 ${w.word}`}
-                      title="AI 发音打分赢枫币"
-                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E6B85C] bg-[#FFF8E4] text-[#9A6512] transition-colors hover:bg-[#FCEEC5]"
-                    >
-                      <Mic className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         </div>

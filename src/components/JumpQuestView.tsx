@@ -127,6 +127,25 @@ const INITIAL_CHESTS: TreasureChest[] = [
   { id: 3, floorLabel: '云端巅峰宝箱', x: 485, y: 170, isSummit: true, opened: false },
 ];
 
+interface SkyNote {
+  id: number;
+  x: number;
+  y: number;
+  collected: boolean;
+}
+
+const INITIAL_SKY_NOTES: SkyNote[] = [
+  { id: 1, x: 210, y: 928, collected: false },
+  { id: 2, x: 455, y: 852, collected: false },
+  { id: 3, x: 695, y: 760, collected: false },
+  { id: 4, x: 520, y: 662, collected: false },
+  { id: 5, x: 205, y: 572, collected: false },
+  { id: 6, x: 455, y: 488, collected: false },
+  { id: 7, x: 720, y: 392, collected: false },
+  { id: 8, x: 410, y: 298, collected: false },
+  { id: 9, x: 220, y: 206, collected: false },
+];
+
 function shuffle<T>(arr: T[]): T[] {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -186,6 +205,8 @@ export function JumpQuestView({
   const [quizModal, setQuizModal] = useState<ChestQuizState | null>(null);
   const [quizHint, setQuizHint] = useState<string | null>(null);
   const [bannerMsg, setBannerMsg] = useState('踏上弹跳蘑菇、巧用 Shift 职业位移，登顶开启云端英语宝箱！');
+  const [noteCombo, setNoteCombo] = useState(0);
+  const [notesCollected, setNotesCollected] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const completeTimerRef = useRef<number | null>(null);
@@ -204,6 +225,9 @@ export function JumpQuestView({
   const springsRef = useRef<BounceSpring[]>(INITIAL_SPRINGS.map((s) => ({ ...s })));
   const hazardsRef = useRef<TowerHazard[]>(INITIAL_HAZARDS.map((h) => ({ ...h })));
   const chestsRef = useRef<TreasureChest[]>(INITIAL_CHESTS.map((c) => ({ ...c })));
+  const notesRef = useRef<SkyNote[]>(INITIAL_SKY_NOTES.map((n) => ({ ...n })));
+  const noteComboRef = useRef(0);
+  const notesCollectedRef = useRef(0);
   const particlesRef = useRef<
     Array<{ x: number; y: number; vx: number; vy: number; life: number; color: string; r: number }>
   >([]);
@@ -577,6 +601,24 @@ export function JumpQuestView({
           }
         }
 
+        // Sky musical note combo collectibles along jump arcs!
+        for (const note of notesRef.current) {
+          if (!note.collected && Math.hypot(p.x - note.x, p.y - 22 - note.y) < 36) {
+            note.collected = true;
+            noteComboRef.current += 1;
+            notesCollectedRef.current += 1;
+            coinsRef.current += 5;
+            setNoteCombo(noteComboRef.current);
+            setNotesCollected(notesCollectedRef.current);
+            setCoinsEarned(coinsRef.current);
+            audioEngine.playComboHit(noteComboRef.current);
+            spawnBurst(note.x, note.y, '#F7C948', 12);
+            setBannerMsg(
+              `♪ 空中音符连击 ×${noteComboRef.current}！额外 +5 枫币（${notesCollectedRef.current}/${INITIAL_SKY_NOTES.length}）`
+            );
+          }
+        }
+
         // Check treasure chest collisions
         for (const chest of chestsRef.current) {
           if (!chest.opened && Math.abs(p.x - chest.x) < 34 && Math.abs(p.y - chest.y) < 34) {
@@ -717,6 +759,31 @@ export function JumpQuestView({
         ctx.fillText(chest.opened ? '已开启 ✓' : chest.floorLabel, chest.x, chest.y - 36);
       }
 
+      // Collectible Floating Golden Musical Notes
+      for (const note of notesRef.current) {
+        if (note.collected) continue;
+        const bob = Math.sin(now * 0.006 + note.id * 1.1) * 5;
+        ctx.save();
+        ctx.translate(note.x, note.y + bob);
+        ctx.fillStyle = 'rgba(247, 201, 72, 0.28)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#F5B82E';
+        ctx.strokeStyle = '#7A4C06';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FFFDF0';
+        ctx.font = '800 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('♪', 0, 1);
+        ctx.restore();
+      }
+
       // Pet & Hero
       ctx.fillStyle = activePet.primaryColor;
       ctx.strokeStyle = '#243028';
@@ -765,6 +832,7 @@ export function JumpQuestView({
     p.vy = 0;
     p.grounded = true;
     p.jumpsLeft = 2;
+    p.invuln = 60;
     audioEngine.playPortal();
     setBannerMsg('已返回最近开启宝箱的安全检查点！');
   };
@@ -794,6 +862,11 @@ export function JumpQuestView({
         </div>
 
         <div className="flex items-center gap-3 tabular-nums text-xs font-extrabold text-[#3B4E42]">
+          {notesCollected > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-lg bg-[#FFF4D6] px-2.5 py-1 text-[#A66308]">
+              ♪ 音符连击 ×{noteCombo}
+            </span>
+          )}
           <span className="inline-flex items-center gap-1 text-[#B87614]">
             <Coins className="h-3.5 w-3.5" />+{coinsEarned}
           </span>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import type { CompanionPet, MysteryEggsBag, MysteryEggTier } from '../types';
 import { MYSTERY_EGG_META, countTotalMysteryEggs } from '../data/funGameData';
@@ -38,7 +38,7 @@ function EggSvg({
   const meta = MYSTERY_EGG_META[tier];
   const shellFill =
     tier === 'legendary' ? '#FFE8A3' : tier === 'starlight' ? '#DCEAFF' : '#DCF5E2';
-  const spotColor = meta.color;
+  const spotColor = meta.spotColor;
   return (
     <svg
       width={size}
@@ -119,29 +119,37 @@ export function MysteryEggHatcher({
   const [tapStep, setTapStep] = useState<0 | 1 | 2>(0);
   const [wobbleDir, setWobbleDir] = useState<-1 | 0 | 1>(0);
   const [reveal, setReveal] = useState<EggHatchDisplayResult | null>(null);
+  const wobbleTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (wobbleTimerRef.current !== null) {
+        window.clearTimeout(wobbleTimerRef.current);
+        wobbleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const totalEggs = countTotalMysteryEggs(eggs);
-  const activeTier: MysteryEggTier =
-    eggs[selectedTier] > 0
-      ? selectedTier
-      : eggs.legendary > 0
-      ? 'legendary'
-      : eggs.starlight > 0
-      ? 'starlight'
-      : eggs.meadow > 0
-      ? 'meadow'
-      : selectedTier;
+  const activeTier: MysteryEggTier = selectedTier;
   const activeCount = eggs[activeTier] ?? 0;
   const activeMeta = MYSTERY_EGG_META[activeTier];
 
   const handleTapEgg = () => {
     if (activeCount <= 0) return;
+    if (wobbleTimerRef.current !== null) {
+      window.clearTimeout(wobbleTimerRef.current);
+      wobbleTimerRef.current = null;
+    }
     if (tapStep < 2) {
       const nextStep = (tapStep + 1) as 1 | 2;
       setTapStep(nextStep);
       setWobbleDir(nextStep === 1 ? -1 : 1);
       audioEngine.playEggTap(nextStep);
-      window.setTimeout(() => setWobbleDir(0), 220);
+      wobbleTimerRef.current = window.setTimeout(() => {
+        wobbleTimerRef.current = null;
+        setWobbleDir(0);
+      }, 220);
       return;
     }
 
@@ -247,7 +255,7 @@ export function MysteryEggHatcher({
             <div className="text-sm font-extrabold text-[#1D2E25]">
               {activeMeta.name}（拥有 {activeCount} 枚）
             </div>
-            <p className="mt-1 text-xs text-[#586B60]">{activeMeta.desc}</p>
+            <p className="mt-1 text-xs text-[#586B60]">{activeMeta.tagline}</p>
             <p className="mt-2 text-xs font-bold text-[#A5620A]">
               {activeCount <= 0
                 ? '通关任意打怪关卡或逛树屋「每日神秘商店」即可获得神秘魔宠蛋！'
@@ -273,10 +281,10 @@ export function MysteryEggHatcher({
           {activeCount <= 0
             ? '暂无此蛋'
             : tapStep === 0
-            ? '敲一下！(1/3)'
+            ? '敲开蛋壳（第 1/3 下）'
             : tapStep === 1
-            ? '继续敲！(2/3)'
-            : '破壳揭晓！(3/3)'}
+            ? '继续敲（第 2/3 下）'
+            : '破壳揭晓！（第 3/3 下）'}
         </button>
       </div>
 

@@ -1,10 +1,11 @@
-import { useState } from 'react';
-import { ArrowLeft, Check, Coins, Lock, Sparkles, Star } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Check, Clock, Coins, Compass, Gift, Lock, Sparkles, Star } from 'lucide-react';
 import type {
   CompanionPet,
   MysteryEggsBag,
   MysteryEggTier,
   PetGrowthRecord,
+  PetPatrolState,
 } from '../types';
 import {
   PET_BISCUIT_XP,
@@ -12,6 +13,7 @@ import {
   PET_SKILLS_BY_ID,
   getPetStageForXp,
 } from '../data/depthSystemsData';
+import { audioEngine } from '../utils/audio';
 import { ConsumableIcon } from './GameItemIcon';
 import { MysteryEggHatcher, type EggHatchDisplayResult } from './MysteryEggHatcher';
 import { PetAvatar } from './PetAvatar';
@@ -26,6 +28,9 @@ interface PetHubViewProps {
   mysteryEggs?: MysteryEggsBag;
   shinyPetIds?: string[];
   totalEggsHatched?: number;
+  petPatrol?: PetPatrolState | null;
+  onStartPatrol?: (petId: string, durationMin: 2 | 10) => { ok: boolean; reason?: string };
+  onClaimPatrol?: () => { ok: boolean; reason?: string; summary?: string };
   onHatchEgg?: (tier: MysteryEggTier) => EggHatchDisplayResult;
   onSelectPet: (petId: string) => void;
   onUnlockPet: (pet: CompanionPet) => void;
@@ -38,6 +43,13 @@ interface PetHubViewProps {
   onBack: () => void;
 }
 
+function formatCountdown(remainMs: number): string {
+  const sec = Math.max(0, Math.ceil(remainMs / 1000));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export function PetHubView({
   pets,
   unlockedPets,
@@ -48,6 +60,9 @@ export function PetHubView({
   mysteryEggs,
   shinyPetIds = [],
   totalEggsHatched = 0,
+  petPatrol = null,
+  onStartPatrol,
+  onClaimPatrol,
   onHatchEgg,
   onSelectPet,
   onUnlockPet,
@@ -57,6 +72,55 @@ export function PetHubView({
   const [feedback, setFeedback] = useState<{ petId: string; text: string; evolved?: boolean } | null>(
     null
   );
+  const [patrolNotice, setPatrolNotice] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const patrolRunning = Boolean(
+    petPatrol && petPatrol.petId && petPatrol.startedAtMs > 0 && petPatrol.durationMin > 0
+  );
+  const patrolEndMs = patrolRunning
+    ? (petPatrol?.startedAtMs ?? 0) + (petPatrol?.durationMin ?? 0) * 60 * 1000
+    : 0;
+  const patrolRemainMs = patrolRunning ? Math.max(0, patrolEndMs - nowMs) : 0;
+  const patrolReady = patrolRunning && patrolRemainMs <= 0;
+  const patrolPet = patrolRunning
+    ? pets.find((p) => p.id === petPatrol?.petId) ?? pets.find((p) => p.id === activePetId) ?? pets[0]
+    : pets.find((p) => p.id === activePetId) ?? pets[0];
+  const patrolTotalMs = patrolRunning ? (petPatrol?.durationMin ?? 1) * 60 * 1000 : 1;
+  const patrolPct = patrolRunning
+    ? Math.min(100, Math.max(4, Math.round(((patrolTotalMs - patrolRemainMs) / patrolTotalMs) * 100)))
+    : 0;
+
+  useEffect(() => {
+    if (!patrolRunning || patrolReady) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [patrolRunning, patrolReady]);
+
+  const handleStartPatrol = (durationMin: 2 | 10) => {
+    if (!onStartPatrol) return;
+    audioEngine.playClick();
+    const res = onStartPatrol(activePetId, durationMin);
+    if (!res.ok) {
+      setPatrolNotice(res.reason ?? '出发失败，请稍后再试');
+      return;
+    }
+    setNowMs(Date.now());
+    setPatrolNotice(
+      `${patrolPet?.name ?? '灵伴'} 已背上小行囊出发去${durationMin === 2 ? '浮岛快速巡逻' : '远途星光寻宝'}啦！`
+    );
+  };
+
+  const handleClaimPatrol = () => {
+    if (!onClaimPatrol) return;
+    const res = onClaimPatrol();
+    if (!res.ok) {
+      setPatrolNotice(res.reason ?? '暂时还不能领取哦');
+      return;
+    }
+    audioEngine.playConfettiFanfare();
+    setPatrolNotice(res.summary ?? '寻宝大丰收，礼物已放进背包啦！');
+  };
 
   const handleFeed = (pet: CompanionPet) => {
     const res = onFeedPet(pet.id);
@@ -121,6 +185,98 @@ export function PetHubView({
             totalHatched={totalEggsHatched}
             onHatchEgg={onHatchEgg}
           />
+        )}
+
+        {/* Idle Floating Island Pet Patrol & Treasure Hunt */}
+        {onStartPatrol && onClaimPatrol && patrolPet && (
+          <section className="mb-5 rounded-3xl border-2 border-[#CBE2D2] bg-gradient-to-br from-[#F3FBF6] to-[#FFFFFF] p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-[#D4E7DA] bg-white">
+                  <PetAvatar
+                    pet={patrolPet}
+                    size={54}
+                    stage={getPetStageForXp(petGrowth[patrolPet.id]?.xp ?? 0)}
+                    shiny={shinyPetIds.includes(patrolPet.id)}
+                  />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 font-display text-base font-extrabold text-[#1E3328]">
+                      <Compass className="h-4 w-4 text-[#1F8A5B]" />
+                      萌宠浮岛巡逻寻宝
+                    </span>
+                    <span className="rounded-lg bg-[#E4F4EA] px-2 py-0.5 text-[11px] font-bold text-[#176F48] tabular-nums">
+                      累计归来 {petPatrol?.totalPatrols ?? 0} 次
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#4C6255]">
+                    {patrolReady
+                      ? `${patrolPet.name} 背着鼓鼓囊囊的宝箱回来啦！快来拆开寻宝礼盒吧！`
+                      : patrolRunning
+                        ? `${patrolPet.name} 正在浮岛草甸四处搜集闪光好物，离线也会继续倒计时哦~`
+                        : `派出当前搭档「${patrolPet.name}」外出巡逻，自动捡回枫币、星光饼干与神秘魔宠蛋！`}
+                  </p>
+                </div>
+              </div>
+
+              {!patrolRunning ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleStartPatrol(2)}
+                    className="flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1F8A5B] px-4 py-2 text-xs font-extrabold text-white transition-colors hover:bg-[#176F48]"
+                  >
+                    <Clock className="h-4 w-4" />
+                    <span>2 分钟快速巡逻</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStartPatrol(10)}
+                    className="flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#7B4FA6] px-4 py-2 text-xs font-extrabold text-white transition-colors hover:bg-[#653D8C]"
+                  >
+                    <Gift className="h-4 w-4" />
+                    <span>10 分钟远途寻宝（必得蛋）</span>
+                  </button>
+                </div>
+              ) : patrolReady ? (
+                <button
+                  type="button"
+                  onClick={handleClaimPatrol}
+                  className="flex min-h-[44px] animate-bounce items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#D98218] px-5 py-2.5 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-[#BF6E0E]"
+                >
+                  <Gift className="h-4 w-4" />
+                  <span>打开寻宝宝箱！</span>
+                </button>
+              ) : (
+                <div className="flex min-w-[140px] flex-col items-end">
+                  <span className="font-display text-lg font-extrabold text-[#1F8A5B] tabular-nums">
+                    {formatCountdown(patrolRemainMs)}
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#5D7366]">
+                    {petPatrol?.durationMin === 10 ? '远途寻宝中' : '快速巡逻中'}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {patrolRunning && (
+              <div className="mt-3.5 h-2.5 w-full overflow-hidden rounded-full bg-[#E1EFE5]">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    patrolReady ? 'bg-[#D98218]' : 'bg-[#1F8A5B]'
+                  }`}
+                  style={{ width: `${patrolReady ? 100 : patrolPct}%` }}
+                />
+              </div>
+            )}
+
+            {patrolNotice && (
+              <div className="mt-3 rounded-xl border border-[#C6E4D0] bg-[#ECF8F0] px-3.5 py-2 text-xs font-bold text-[#176844]">
+                {patrolNotice}
+              </div>
+            )}
+          </section>
         )}
 
         {/* 3-Stage Evolution Guide Banner */}

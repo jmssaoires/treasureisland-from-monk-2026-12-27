@@ -132,11 +132,43 @@
   animation: shimmerSweep 0.72s ease-out;
 }
 
+@keyframes confettiFall {
+  0% {
+    transform: translate3d(0, -18px, 0) rotate(0deg);
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--cf-drift, 24px), 340px, 0) rotate(var(--cf-rot, 520deg));
+    opacity: 0;
+  }
+}
+
+@keyframes gentleWobble {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  20% { transform: rotate(-10deg) scale(1.06); }
+  40% { transform: rotate(9deg) scale(1.08); }
+  60% { transform: rotate(-6deg) scale(1.04); }
+  80% { transform: rotate(4deg) scale(1.02); }
+}
+
+.animate-confetti-fall {
+  animation: confettiFall var(--cf-dur, 2.4s) cubic-bezier(0.22, 0.61, 0.36, 1) var(--cf-delay, 0s) forwards;
+}
+
+.animate-gentle-wobble {
+  animation: gentleWobble 0.55s ease-in-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-slow,
   .animate-pop-in,
   .animate-shield-crack,
   .animate-shake-x,
+  .animate-confetti-fall,
+  .animate-gentle-wobble,
   .rarity-sheen::after {
     animation: none !important;
     transition: none !important;

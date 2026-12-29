@@ -256,6 +256,36 @@ class AudioEngine {
     this.playTone(620, 0.08, 'sine', 0.06, 0.05, 980);
   }
 
+  public playSpinTick() {
+    if (!this.sfxEnabled) return;
+    this.playTone(720, 0.04, 'triangle', 0.07, 0, 460);
+  }
+
+  public playCardFlip() {
+    if (!this.sfxEnabled) return;
+    this.playTone(420, 0.06, 'sine', 0.08, 0, 780);
+  }
+
+  public playShieldCrack() {
+    if (!this.sfxEnabled) return;
+    this.playTone(280, 0.14, 'sawtooth', 0.08, 0, 95);
+    this.playTone(880, 0.16, 'triangle', 0.09, 0.06, 420);
+  }
+
+  public playMimicEscape() {
+    if (!this.sfxEnabled) return;
+    this.playTone(580, 0.09, 'triangle', 0.09, 0, 920);
+    this.playTone(920, 0.12, 'triangle', 0.08, 0.06, 620);
+  }
+
+  public playConfettiFanfare() {
+    if (!this.sfxEnabled) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093];
+    notes.forEach((n, i) => {
+      this.playTone(n, i === notes.length - 1 ? 0.65 : 0.14, 'triangle', 0.11, i * 0.065);
+    });
+  }
+
   private currentContinentId = 'meadow';
 
   public setContinentTheme(continentId: string) {

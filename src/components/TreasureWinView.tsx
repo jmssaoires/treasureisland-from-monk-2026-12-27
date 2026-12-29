@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   Award,
   Coins,
+  Gift,
   Map,
   Package,
   ScrollText,
@@ -12,9 +13,20 @@ import {
   Wand2,
   Zap,
 } from 'lucide-react';
-import type { CompanionPet, CraftMaterialKey, PetEvolutionStage, RewardSummary } from '../types';
+import type {
+  BonusFlipRewardKind,
+  CompanionPet,
+  CraftMaterialKey,
+  PetEvolutionStage,
+  RewardSummary,
+} from '../types';
 import { getBestiarySpecies, getMedalById, RARITY_META } from '../data/rpgData';
 import { CRAFT_MATERIAL_META } from '../data/partyAtelierData';
+import {
+  BONUS_FLIP_CARD_POOL,
+  MYSTERY_EGG_META,
+  countTotalMysteryEggs,
+} from '../data/funGameData';
 import { audioEngine } from '../utils/audio';
 import { PetAvatar, TreasureChestSvg } from './PetAvatar';
 import {
@@ -34,6 +46,19 @@ interface TreasureWinViewProps {
   onOpenCharacter?: () => void;
   onOpenAtelier?: () => void;
   onOpenQuests?: () => void;
+  onOpenPets?: () => void;
+  onClaimBonusFlip?: (kind: BonusFlipRewardKind, amount: number) => void;
+}
+
+const CONFETTI_COLORS = ['#F4C542', '#E85D88', '#46B37E', '#8B7AE8', '#3B9AE1', '#FF9F43'];
+
+function pickThreeBonusCards() {
+  const copy = [...BONUS_FLIP_CARD_POOL];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy.slice(0, 3);
 }
 
 export function TreasureWinView({
@@ -45,18 +70,53 @@ export function TreasureWinView({
   onOpenCharacter,
   onOpenAtelier,
   onOpenQuests,
+  onOpenPets,
+  onClaimBonusFlip,
 }: TreasureWinViewProps) {
   const [opened, setOpened] = useState(false);
+  const [pickedCardIdx, setPickedCardIdx] = useState<number | null>(null);
+  const bonusCards = useMemo(() => pickThreeBonusCards(), [reward]);
+  const confettiPieces = useMemo(
+    () =>
+      Array.from({ length: 28 }, (_, i) => ({
+        id: i,
+        left: `${(i * 3.7 + (i % 4) * 1.4) % 98}%`,
+        color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        delay: `${((i % 7) * 0.14).toFixed(2)}s`,
+        dur: `${(2.0 + (i % 5) * 0.25).toFixed(2)}s`,
+        drift: `${(i % 2 === 0 ? 1 : -1) * (18 + (i % 5) * 10)}px`,
+        rot: `${(i % 2 === 0 ? 1 : -1) * (360 + (i % 4) * 110)}deg`,
+        w: i % 3 === 0 ? 10 : 7,
+        h: i % 3 === 0 ? 6 : 12,
+      })),
+    []
+  );
+  const showConfetti = reward.starsEarned >= 3;
 
   useEffect(() => {
-    if (reward.leveledUp) {
+    setPickedCardIdx(null);
+  }, [reward]);
+
+  useEffect(() => {
+    if (reward.starsEarned >= 3) {
+      audioEngine.playConfettiFanfare();
+    } else if (reward.leveledUp) {
       audioEngine.playLevelUp();
     } else {
       audioEngine.playVictory();
     }
     const timer = window.setTimeout(() => setOpened(true), 260);
     return () => window.clearTimeout(timer);
-  }, [reward.leveledUp]);
+  }, [reward.leveledUp, reward.starsEarned]);
+
+  const handleFlipBonusCard = (idx: number) => {
+    if (pickedCardIdx !== null || !onClaimBonusFlip) return;
+    const card = bonusCards[idx];
+    if (!card) return;
+    audioEngine.playCardFlip();
+    setPickedCardIdx(idx);
+    onClaimBonusFlip(card.kind, card.amount);
+  };
 
   const loot = reward.loot;
   const droppedMaterials = (['starRibbon', 'melodyCrystal', 'moonDew'] as CraftMaterialKey[]).filter(
@@ -64,6 +124,7 @@ export function TreasureWinView({
   );
   const droppedBiscuits =
     loot?.petBiscuits ?? ((loot?.equipmentTemplates.length ?? 0) > 0 ? 1 : 0);
+  const droppedEggTotal = countTotalMysteryEggs(loot?.mysteryEggs);
   const hasLoot =
     Boolean(loot) &&
     ((loot?.equipmentTemplates.length ?? 0) > 0 ||
@@ -73,6 +134,7 @@ export function TreasureWinView({
       (loot?.expCharms ?? 0) > 0 ||
       (loot?.potentialCubes ?? 0) > 0 ||
       droppedBiscuits > 0 ||
+      droppedEggTotal > 0 ||
       (loot?.monsterCards?.length ?? 0) > 0 ||
       droppedMaterials.length > 0);
 
@@ -88,7 +150,29 @@ export function TreasureWinView({
 
   return (
     <div className="mx-auto flex min-h-[calc(100vh-88px)] w-full max-w-[680px] items-center justify-center px-4 py-8">
-      <div className="animate-pop-in w-full rounded-2xl border border-[#D7E2D6] bg-white p-6 text-center shadow-sm sm:p-8">
+      <div className="animate-pop-in relative w-full overflow-hidden rounded-2xl border border-[#D7E2D6] bg-white p-6 text-center shadow-sm sm:p-8">
+        {showConfetti && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[360px] overflow-hidden" aria-hidden="true">
+            {confettiPieces.map((p) => (
+              <span
+                key={p.id}
+                className="animate-confetti-fall absolute top-0 rounded-xs"
+                style={
+                  {
+                    left: p.left,
+                    width: `${p.w}px`,
+                    height: `${p.h}px`,
+                    backgroundColor: p.color,
+                    '--cf-delay': p.delay,
+                    '--cf-dur': p.dur,
+                    '--cf-drift': p.drift,
+                    '--cf-rot': p.rot,
+                  } as CSSProperties
+                }
+              />
+            ))}
+          </div>
+        )}
         <p className="text-xs font-semibold text-[#1F8A5B]">
           {reward.mode === 'party_quest'
             ? reward.subLabel
@@ -111,7 +195,7 @@ export function TreasureWinView({
             : reward.mode === 'grammar'
             ? '语法闯关完成'
             : reward.mode === 'review'
-            ? '错题重练完成'
+            ? '复仇悬赏抓捕成功 · 2× 双倍金币已入袋'
             : reward.subLabel
             ? `${reward.subLabel} · 探索完成`
             : '探索关卡完成'}
@@ -173,6 +257,16 @@ export function TreasureWinView({
             <span className="flex items-center gap-1.5 font-bold text-[#1F8A5B]">
               <Zap className="h-4 w-4" />
               <span>+{reward.expEarned} EXP</span>
+            </span>
+          )}
+          {typeof reward.revengeDoubleCoins === 'number' && reward.revengeDoubleCoins > 0 && (
+            <span className="rounded-lg bg-[#FFF2CC] px-2 py-0.5 font-extrabold text-[#A55E08]">
+              复仇赏金 2× (+{reward.revengeDoubleCoins})
+            </span>
+          )}
+          {typeof reward.feverCoinsEarned === 'number' && reward.feverCoinsEarned > 0 && (
+            <span className="rounded-lg bg-[#FFF6D6] px-2 py-0.5 font-extrabold text-[#B86A08]">
+              星光狂热爆金币 (+{reward.feverCoinsEarned})
             </span>
           )}
           {typeof reward.maxCombo === 'number' && reward.maxCombo > 1 && (
@@ -272,6 +366,20 @@ export function TreasureWinView({
                   <span>星光宠物饼干 ×{droppedBiscuits}</span>
                 </span>
               )}
+              {(['legendary', 'starlight', 'meadow'] as const).map((tier) => {
+                const cnt = loot.mysteryEggs?.[tier] ?? 0;
+                if (cnt <= 0) return null;
+                const meta = MYSTERY_EGG_META[tier];
+                return (
+                  <span
+                    key={tier}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#EBC77A] bg-[#FFF7DF] px-2.5 py-1 font-extrabold text-[#8A5006]"
+                  >
+                    <Sparkles className="h-4 w-4 text-[#D98218]" />
+                    <span>{meta.name} ×{cnt}</span>
+                  </span>
+                );
+              })}
               {(loot.monsterCards ?? []).map((card) => {
                 const sp = getBestiarySpecies(card.monsterId);
                 return (
@@ -323,6 +431,67 @@ export function TreasureWinView({
           </div>
         )}
 
+        {/* Free Bonus Lucky 3-Card Flip */}
+        {onClaimBonusFlip && (
+          <div className="mt-4 rounded-2xl border-2 border-[#E6C58E] bg-[#FFFBF2] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#9A5208]">
+                <Gift className="h-4 w-4 text-[#D98218]" />
+                <span>幸运三选一神秘翻牌（免费白嫖彩蛋！）</span>
+              </div>
+              <span className="text-[11px] font-bold text-[#8A6D3B]">
+                {pickedCardIdx !== null ? '已收入背包' : '点 1 张翻开你的奖励'}
+              </span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2.5">
+              {bonusCards.map((card, idx) => {
+                const isPicked = pickedCardIdx === idx;
+                const isRevealed = pickedCardIdx !== null;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={isRevealed}
+                    onClick={() => handleFlipBonusCard(idx)}
+                    className={`flex min-h-[88px] flex-col items-center justify-center rounded-xl border-2 p-2.5 text-center transition-all ${
+                      isPicked
+                        ? 'animate-pop-in scale-[1.03] border-[#D98218] bg-white shadow-sm'
+                        : isRevealed
+                        ? 'border-[#E6DEC8] bg-[#F7F3E9] opacity-60'
+                        : 'border-[#E6B85C] bg-gradient-to-b from-[#FFEAA8] to-[#F4C542] text-[#5E3A06] hover:-translate-y-0.5 hover:shadow-sm'
+                    }`}
+                  >
+                    {isRevealed ? (
+                      <>
+                        <span
+                          className="text-xs font-extrabold"
+                          style={{ color: isPicked ? card.color : '#6B7A71' }}
+                        >
+                          {card.detail}
+                        </span>
+                        <span className="mt-0.5 text-[11px] text-[#6B7A71]">{card.label}</span>
+                        {isPicked && (
+                          <span className="mt-1 text-[10px] font-extrabold text-[#1F8A5B]">
+                            ✓ 已获得
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-6 w-6 text-[#9A5208]" />
+                        <span className="mt-1 font-display text-xs font-extrabold">
+                          神秘卡 {idx + 1}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Action Buttons */}
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <button
@@ -333,7 +502,7 @@ export function TreasureWinView({
             <Map className="h-4 w-4" />
             <span>
               {reward.mode === 'review'
-                ? '返回错题本'
+                ? '返回悬赏榜'
                 : reward.mode === 'reading' ||
                   reward.mode === 'phonics' ||
                   reward.mode === 'grammar'
@@ -341,6 +510,17 @@ export function TreasureWinView({
                 : '返回大地图'}
             </span>
           </button>
+
+          {droppedEggTotal > 0 && onOpenPets && (
+            <button
+              type="button"
+              onClick={onOpenPets}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#D98218] px-5 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-[#BF6F0E] whitespace-nowrap"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>去敲蛋开盲盒 ({droppedEggTotal})</span>
+            </button>
+          )}
 
           {(reward.claimableQuestsCount ?? 0) > 0 && onOpenQuests && (
             <button

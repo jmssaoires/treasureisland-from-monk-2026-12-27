@@ -441,15 +441,26 @@ export function WorldBossView({
       if (!targetWord) return;
 
       if (core.isTarget) {
-        audioEngine.playCorrect();
-        speakEnglish(targetWord.word, speechRate);
         comboRef.current += 1;
         maxComboRef.current = Math.max(maxComboRef.current, comboRef.current);
         setCombo(comboRef.current);
+        const isWeakpointSurge = comboRef.current >= 2;
+        if (isWeakpointSurge) {
+          audioEngine.playShieldCrack();
+          addDmg(bossRef.current.x, bossRef.current.y - 78, `弱点暴击 ×1.6!`, '#F59E0B', true);
+        } else {
+          audioEngine.playCorrect();
+        }
+        speakEnglish(targetWord.word, speechRate);
         const breakGain = job.branch === 'warrior' ? 42 : 34;
-        damageBoss(Math.round(damage * 1.45), isCrit, breakGain);
+        const mult = isWeakpointSurge ? 1.45 * 1.6 : 1.45;
+        damageBoss(Math.round(damage * mult), isCrit || isWeakpointSurge, breakGain);
         if (bossRef.current.stunFrames <= 0) {
-          setBossAnnouncement(`击破弱点词核「${targetWord.word}」！Boss 破防值 +${breakGain}%`);
+          setBossAnnouncement(
+            isWeakpointSurge
+              ? `弱点暴击词条触发！连击 ×${comboRef.current} 击破「${targetWord.word}」→ 伤害 ×1.6！`
+              : `击破弱点词核「${targetWord.word}」！Boss 破防值 +${breakGain}%`
+          );
         }
         setWordIdx((i) => i + 1);
       } else {

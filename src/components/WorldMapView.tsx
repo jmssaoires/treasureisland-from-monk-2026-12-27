@@ -12,6 +12,7 @@ import {
   Compass,
   Crown,
   FlaskConical,
+  Gift,
   Globe2,
   GraduationCap,
   Lock,
@@ -67,6 +68,7 @@ import {
 import { audioEngine, speakEnglish, stopSpeaking } from '../utils/audio';
 import { getFeatureUnlockState } from '../utils/featureUnlocks';
 import { ZHONGKAO_CLOZE_PASSAGES } from '../data/zhongkaoData';
+import { countTotalMysteryEggs, getAdventureStageName } from '../data/funGameData';
 import { HeroPaperDoll } from './HeroPaperDoll';
 import { EquipmentIcon, MaterialIcon } from './GameItemIcon';
 
@@ -110,6 +112,10 @@ interface WorldMapViewProps {
   onOpenTreehouseAiChat?: () => void;
   onOpenMistakeBook?: () => void;
   onOpenZhongkaoCamp?: () => void;
+  onOpenPets?: () => void;
+  canSpinLuckyWheel?: boolean;
+  onOpenLuckyWheel?: () => void;
+  onOpenAdventurerCard?: () => void;
 }
 
 function getTodayDateStr(): string {
@@ -150,6 +156,10 @@ export function WorldMapView({
   onOpenTreehouseAiChat,
   onOpenMistakeBook,
   onOpenZhongkaoCamp,
+  onOpenPets,
+  canSpinLuckyWheel = false,
+  onOpenLuckyWheel,
+  onOpenAdventurerCard,
 }: WorldMapViewProps) {
   const totalStars = useMemo(
     () => units.reduce((sum, u) => sum + (progress.unitStars[u.id] ?? 0), 0),
@@ -172,6 +182,25 @@ export function WorldMapView({
   const [weatherNotice, setWeatherNotice] = useState<string | null>(null);
   const [dailyGuideOpen, setDailyGuideOpen] = useState(true);
   const [roadmapOpen, setRoadmapOpen] = useState(false);
+  const [playgroundOpen, setPlaygroundOpen] = useState(false);
+  const [patrolNowMs, setPatrolNowMs] = useState(() => Date.now());
+
+  const patrolRunning = Boolean(
+    progress.rpg.petPatrol?.petId &&
+      progress.rpg.petPatrol.startedAtMs > 0 &&
+      progress.rpg.petPatrol.durationMin > 0
+  );
+  const patrolReady =
+    patrolRunning &&
+    patrolNowMs >=
+      (progress.rpg.petPatrol?.startedAtMs ?? 0) +
+        (progress.rpg.petPatrol?.durationMin ?? 0) * 60 * 1000;
+
+  useEffect(() => {
+    if (!patrolRunning || patrolReady) return;
+    const id = window.setInterval(() => setPatrolNowMs(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, [patrolRunning, patrolReady]);
 
   useEffect(() => {
     return () => {
@@ -251,6 +280,7 @@ export function WorldMapView({
     () => getDueMistakeRecords(progress.mistakes).length,
     [progress.mistakes]
   );
+  const totalMysteryEggs = countTotalMysteryEggs(rpg.mysteryEggs);
   const checkedInToday = rpg.learningAnalytics?.lastCheckInRewardDate === todayStr;
   const currentStreakDays = useMemo(
     () => computeStreakFromDates(rpg.learningAnalytics?.checkInDates ?? [], todayStr),
@@ -350,6 +380,20 @@ export function WorldMapView({
             </div>
           </button>
 
+          {onOpenAdventurerCard && (
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.playClick();
+                onOpenAdventurerCard();
+              }}
+              className="flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D4C3E8] bg-[#F8F4FC] px-3 py-1.5 text-xs font-extrabold text-[#6F4399] transition-colors hover:border-[#7B4FA6] hover:bg-[#F0E6FA]"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>冒险名片</span>
+            </button>
+          )}
+
           <div className="flex items-center gap-1 rounded-lg bg-[#E4ECE2] p-1">
             <button
               type="button"
@@ -380,6 +424,87 @@ export function WorldMapView({
           </div>
         </div>
       </div>
+
+      {/* Mystery Pet Egg Ready-to-Hatch Alert Banner */}
+      {totalMysteryEggs > 0 && onOpenPets && (
+        <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#E9C168] bg-[#FFF8E2] px-4 py-3 shadow-2xs">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#D98218] text-lg font-extrabold text-white">
+              <Sparkles className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="font-display text-sm font-extrabold text-[#7A4400] tabular-nums">
+                你有 {totalMysteryEggs} 枚神秘魔宠蛋待孵化！
+              </div>
+              <p className="text-xs text-[#8C6423]">
+                连敲 3 下开盲盒，有机会孵出新灵伴或稀有「✨ 闪光异色」形态（星光狂热金币 +15%）！
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playClick();
+              onOpenPets();
+            }}
+            className="flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#D98218] px-4 py-2 text-xs font-extrabold text-white transition-colors hover:bg-[#BF6F0E]"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>去敲蛋开盲盒</span>
+          </button>
+        </section>
+      )}
+
+      {/* Daily Free Starlight Lucky Wheel Strip */}
+      {onOpenLuckyWheel && (
+        <section
+          className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition-colors ${
+            canSpinLuckyWheel
+              ? 'border-[#E6B85C] bg-[#FFFDF2] shadow-2xs'
+              : 'border-[#DCE5DA] bg-white'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <span
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ${
+                canSpinLuckyWheel ? 'bg-[#E85D88]' : 'bg-[#9DC5B1]'
+              }`}
+            >
+              <Gift className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2 font-display text-sm font-extrabold text-[#1D2E25]">
+                <span>每日免费星光转盘</span>
+                {canSpinLuckyWheel && (
+                  <span className="rounded-md bg-[#FFE7EF] px-2 py-0.5 text-[11px] font-extrabold text-[#C23B69]">
+                    今日可抽 1 次
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#586B60]">
+                {canSpinLuckyWheel
+                  ? '零门槛每天免费抽 1 次，最高直出稀有「星光魔蛋」、120 枫币与双倍经验糖！'
+                  : '今天的免费福利已领完，明天记得再来试试欧气哦！'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.playClick();
+              onOpenLuckyWheel();
+            }}
+            className={`flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-extrabold transition-colors ${
+              canSpinLuckyWheel
+                ? 'bg-[#E85D88] text-white hover:bg-[#CF4973]'
+                : 'border border-[#D7E2D6] bg-[#F8FAF7] text-[#586B60] hover:border-[#1F8A5B] hover:text-[#1D2E25]'
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>{canSpinLuckyWheel ? '立即免费抽奖' : '查看转盘'}</span>
+          </button>
+        </section>
+      )}
 
       {/* Collapsible Today's 3 Recommended Adventures Strip */}
       <section className="mb-5 rounded-2xl border border-[#CFE0D2] bg-white px-4 py-3.5 shadow-2xs">
@@ -1185,8 +1310,8 @@ export function WorldMapView({
         </div>
         )}
 
-        {/* Progressive Feature Entrances (Lv.1 stays clean; deeper RPG & Zhongkao modes unlock step-by-step or via Free Explore) */}
-        <div className="mb-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {/* Core 3 Resident Playground Cards (keeps the world map calm & approachable for kids) */}
+        <div className="mb-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {/* Always Unlocked Core 1: Cozy Treehouse & AI Voice Chat */}
           <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E5D3B3] bg-[#FFFBF2] p-4">
             <div className="min-w-0">
@@ -1196,7 +1321,7 @@ export function WorldMapView({
                   浮岛树屋 · AI 语音聊
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>温馨度 {treehousePassives.cozyScore} · 小铺 Lv.{cafePrestige.level}</span>
+                <span>温馨度 {treehousePassives.cozyScore}</span>
               </div>
               <h3 className="mt-1 font-display text-sm font-bold text-[#1D2E25]">
                 布置树屋 · 语音直聊 · 甜品小铺
@@ -1209,44 +1334,147 @@ export function WorldMapView({
             <button
               type="button"
               onClick={onOpenTreehouse}
-              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-[#C97B24] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#AE6618] whitespace-nowrap"
+              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-[#C97B24] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#AE6618] whitespace-nowrap"
             >
               <Coffee className="h-3.5 w-3.5" />
               <span>进树屋</span>
             </button>
           </div>
 
-          {/* Always Unlocked Core 2: Learning Report & Daily Check-in */}
+          {/* Always Unlocked Core 2: Mystery Pet Eggs, Patrol & Pet Park */}
+          {onOpenPets && (
+            <div
+              className={`flex items-center justify-between gap-3 rounded-xl border p-4 ${
+                patrolReady
+                  ? 'border-[#E6A93C] bg-[#FFF4D6]'
+                  : 'border-[#E9C983] bg-[#FFF9E8]'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#9E5F08] tabular-nums">
+                  <span className="flex items-center gap-1">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    萌宠乐园 · 神秘蛋屋
+                  </span>
+                  {patrolReady ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-extrabold text-[#C24B12]">寻宝归来可领!</span>
+                    </>
+                  ) : totalMysteryEggs > 0 ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-extrabold text-[#C24B12]">待孵化 {totalMysteryEggs}</span>
+                    </>
+                  ) : null}
+                </div>
+                <h3 className="mt-1 font-display text-sm font-bold text-[#1D2E25]">
+                  敲魔蛋盲盒 · 挂机巡逻寻宝
+                </h3>
+                <p className="mt-0.5 text-xs text-[#586B60] tabular-nums">
+                  {patrolReady
+                    ? '灵伴背着寻宝宝箱回来啦，快来拆开礼物！'
+                    : patrolRunning
+                      ? '灵伴正在浮岛巡逻寻宝中，点我查看倒计时'
+                      : `已孵蛋 ${rpg.totalEggsHatched ?? 0} 枚 · 闪光灵伴 ${rpg.shinyPetIds?.length ?? 0} 只`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenPets}
+                className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[#D98218] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#BD6E10] whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{patrolReady ? '去领宝箱' : '进蛋屋'}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Always Unlocked Core 3: Learning Report & Daily Check-in */}
           {onOpenLearningReport && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-[#CDE4D5] bg-[#F2FAF5] p-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#1F8A5B] tabular-nums">
                   <span className="flex items-center gap-1">
                     <TrendingUp className="h-3.5 w-3.5" />
-                    英语成长小档案
+                    冒险家手账与打卡
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>连胜 {currentStreakDays} 天</span>
                 </div>
                 <h3 className="mt-1 font-display text-sm font-bold text-[#1D2E25]">
-                  每日打卡 · 英语进步图鉴
+                  每日签到 · 贴纸册与名片
                 </h3>
                 <p className="mt-0.5 text-xs text-[#586B60] tabular-nums">
                   {dueMistakesCount > 0
-                    ? `今天有 ${dueMistakesCount} 个错词需要复习一下哦`
-                    : '记录你学会的单词、阅读、听力和口语进步'}
+                    ? `悬赏榜有 ${dueMistakesCount} 只捣蛋词怪等你双倍赏金抓捕`
+                    : '翻阅你解锁的单词、贴纸与冒险战绩'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onOpenLearningReport}
-                className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#176F48] whitespace-nowrap"
+                className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[#1F8A5B] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#176F48] whitespace-nowrap"
               >
                 <TrendingUp className="h-3.5 w-3.5" />
-                <span>看档案</span>
+                <span>翻手账</span>
               </button>
             </div>
           )}
+        </div>
+
+        {/* Expandable Secondary Features Drawer: 奇遇游乐场 */}
+        {(() => {
+          const unlockedSecondaryNames: string[] = [];
+          if (featureUnlocks.unlocked.character_hub) unlockedSecondaryNames.push('形象工坊');
+          if (featureUnlocks.unlocked.affix_alchemy) unlockedSecondaryNames.push('词缀炼金');
+          if (featureUnlocks.unlocked.party_quest) unlockedSecondaryNames.push('组队副本');
+          if (featureUnlocks.unlocked.zhongkao_camp && onOpenZhongkaoCamp) unlockedSecondaryNames.push('中考实战');
+          if (featureUnlocks.unlocked.fashion_show) unlockedSecondaryNames.push('主题穿搭');
+          if (featureUnlocks.unlocked.star_tower) unlockedSecondaryNames.push('无尽爬塔');
+          if (featureUnlocks.unlocked.island_plaza && onOpenIslandPlaza) unlockedSecondaryNames.push('云端广场');
+
+          return (
+            <div className="mb-5 rounded-2xl border border-[#DCE5DA] bg-white px-4 py-3 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => {
+                  audioEngine.playClick();
+                  setPlaygroundOpen((v) => !v);
+                }}
+                className="flex w-full items-center justify-between gap-3 text-left"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F2EDFA] text-[#7B4FA6]">
+                    <Compass className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 font-display text-sm font-extrabold text-[#1D2E25] tabular-nums">
+                      <span>奇遇游乐场</span>
+                      <span className="rounded-md bg-[#F2EDFA] px-2 py-0.5 text-[11px] font-bold text-[#6F4399]">
+                        {unlockedSecondaryNames.length} 项已解锁
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-[#586B60]">
+                      {unlockedSecondaryNames.length > 0
+                        ? `点击展开：${unlockedSecondaryNames.join(' · ')}`
+                        : '继续升级或点亮星星，解锁更多进阶冒险玩法'}
+                    </p>
+                  </div>
+                </div>
+                <span className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[#D4DEC9] bg-[#F8FAF7] px-3 py-1.5 text-xs font-extrabold text-[#4D5F53] whitespace-nowrap">
+                  <span>{playgroundOpen ? '收起' : '展开'}</span>
+                  {playgroundOpen ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
+                </span>
+              </button>
+
+              {playgroundOpen && (
+                <div className="mt-4 border-t border-[#E6EFE4] pt-4">
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
 
           {/* Lv.2+ or >=1★: Starlight Atelier */}
           {featureUnlocks.unlocked.character_hub && (
@@ -1539,12 +1767,18 @@ export function WorldMapView({
             )}
           </div>
         )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Unit Cards */}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {continentUnits.map((unit) => {
+          {continentUnits.map((unit, unitIdx) => {
             const stars = progress.unitStars[unit.id] ?? 0;
             const arenaDone = Boolean(progress.arenaCleared[unit.id]);
+            const stageName = getAdventureStageName(unit, unitIdx);
             return (
               <article
                 key={unit.id}
@@ -1553,9 +1787,9 @@ export function WorldMapView({
                 <div>
                   <div className="flex items-center justify-between gap-2 text-xs text-[#586B60]">
                     <span className="font-medium">
-                      {unit.code} · {unit.words.length} 词
-                      {unit.fullCoverage ? ' · 完整版' : ''}
-                      {unit.source === 'github' ? ' · 仓库同步' : ''}
+                      第 {unitIdx + 1} 章 · {unit.words.length} 只词怪
+                      {unit.fullCoverage ? ' · 全能章' : ''}
+                      {unit.source === 'github' ? ' · 同步' : ''}
                     </span>
                     <span className="flex items-center gap-0.5" aria-label={`已获得 ${stars} 颗星`}>
                       {[1, 2, 3].map((n) => (
@@ -1571,9 +1805,11 @@ export function WorldMapView({
                     </span>
                   </div>
                   <h3 className="mt-2 font-display text-lg font-bold text-[#1D2E25]">
-                    {unit.title}
+                    {stageName}
                   </h3>
-                  <p className="mt-1 text-sm text-[#586B60]">{unit.topicZh}</p>
+                  <p className="mt-1 text-xs text-[#6B7E72]">
+                    {unit.code} · {unit.title}
+                  </p>
                   {unit.fullCoverage && (
                     <p className="mt-1.5 text-xs text-[#4D5F53]">
                       含词汇 · 对话 · 阅读 · 语法 · 拼读

@@ -1150,6 +1150,24 @@ export interface DailyMysteryShopState {
   boughtOfferIds: string[];
 }
 
+export type LuckyWheelPrizeKind =
+  | 'coins_50'
+  | 'coins_120'
+  | 'biscuits_2'
+  | 'cube_1'
+  | 'exp_charm_1'
+  | 'egg_meadow'
+  | 'egg_starlight';
+
+export type BonusFlipRewardKind = 'coins' | 'biscuits' | 'exp_charm' | 'star_scroll' | 'egg_meadow';
+
+export interface PetPatrolState {
+  petId: string; // empty string when idle
+  startedAtMs: number;
+  durationMin: number;
+  totalPatrols: number;
+}
+
 export interface RpgState {
   level: number;
   exp: number;
@@ -1186,6 +1204,12 @@ export interface RpgState {
   shinyPetIds?: string[];
   totalEggsHatched?: number;
   dailyMysteryShop?: DailyMysteryShopState;
+  lastLuckySpinDate?: string;
+  totalLuckySpins?: number;
+  goldenMimicsCaught?: number;
+  maxComboEver?: number;
+  previewSupplyUnitIds?: string[];
+  petPatrol?: PetPatrolState | null;
   onboardingDone?: boolean;
   activeQuestIds: string[];
   questProgress: Record<string, number>;

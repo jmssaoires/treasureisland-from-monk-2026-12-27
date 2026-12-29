@@ -15,6 +15,7 @@ import {
 import type {
   AvatarBaseStyleId,
   AvatarGender,
+  BonusFlipRewardKind,
   CompanionPet,
   ConsumableKey,
   ContinentTheme,
@@ -25,6 +26,7 @@ import type {
   JobId,
   LootDropSummary,
   MistakeRecord,
+  MysteryEggTier,
   OutfitLookMode,
   PartnerId,
   PlayerProgress,
@@ -71,9 +73,13 @@ import {
   applyTeaChatCompletion,
   attemptStarForce,
   autoAllocateRecommendedStats,
+  buyDailyMysteryShopOffer,
   claimAlchemyMilestone,
+  claimBonusFlipReward,
   claimDailyCheckIn,
   claimPartnerAffinityMilestone,
+  claimPetPatrolReward,
+  claimPreviewSupplyBiscuit,
   claimPurificationMilestone,
   claimTowerMilestone,
   claimWeatherWonder,
@@ -90,6 +96,7 @@ import {
   getActiveWeatherId,
   getQuestStatus,
   grantExpToRpg,
+  hatchMysteryEgg,
   markDailyShieldComplete,
   mergeLootIntoRpg,
   placeTreehouseFurniture,
@@ -99,6 +106,8 @@ import {
   resetAllocatedStats,
   setTreehouseTheme,
   shiftIslandWeather,
+  spinDailyLuckyWheel,
+  startPetPatrol,
   toggleTreehouseBestiaryDisplay,
   unlockCafeDish,
   upgradeSkill,
@@ -152,6 +161,8 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { GitHubSyncModal } from './components/GitHubSyncModal';
 import { FeedbackModal } from './components/FeedbackModal';
+import { DailyLuckyWheelModal } from './components/DailyLuckyWheelModal';
+import { AdventurerCardModal } from './components/AdventurerCardModal';
 import { AccountModal, type CloudConflictState } from './components/AccountModal';
 import { auth, FIREBASE_CONFIG_META, isQuotaExceededError } from './firebase';
 import {
@@ -226,6 +237,11 @@ export default function App() {
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudConflict, setCloudConflict] = useState<CloudConflictState | null>(null);
   const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [luckyWheelOpen, setLuckyWheelOpen] = useState(false);
+  const [adventurerCardOpen, setAdventurerCardOpen] = useState(false);
+  const [heroPetWobble, setHeroPetWobble] = useState(false);
+  const [heroPetPopMsg, setHeroPetPopMsg] = useState<string | null>(null);
+  const heroPetTapRef = useRef(0);
 
   const cloudDisplayNameRef = useRef(cloudDisplayName);
   cloudDisplayNameRef.current = cloudDisplayName;
@@ -895,6 +911,8 @@ export default function App() {
       wrongCount: number;
       correctKills: number;
       maxCombo: number;
+      feverCoinsEarned?: number;
+      goldenMimicsCaught?: number;
       loot: LootDropSummary;
       usedExpCharm: boolean;
       mode: 'maple_hunt' | 'review';
@@ -904,6 +922,12 @@ export default function App() {
       const prevStars = isReview ? 0 : cur.unitStars[activeUnit.id] ?? 0;
       const newBest = !isReview && res.starsEarned > prevStars;
       const waveKey = getWaveKey(activeUnit.id, safeWaveIdx);
+
+      // Pillar 4: Revenge Bounty Hunts grant 2x double coins + 1 guaranteed Pet Biscuit!
+      const revengeDoubleCoins = isReview ? res.coinsEarned : 0;
+      const effectiveLoot: LootDropSummary = isReview
+        ? { ...res.loot, petBiscuits: (res.loot.petBiscuits ?? 0) + 1 }
+        : res.loot;
 
       let nextRpg = cur.rpg;
       if (res.usedExpCharm && nextRpg.consumables.expCharm > 0) {
@@ -915,7 +939,7 @@ export default function App() {
           },
         };
       }
-      nextRpg = mergeLootIntoRpg(nextRpg, res.loot);
+      nextRpg = mergeLootIntoRpg(nextRpg, effectiveLoot);
       nextRpg = applyQuestEvent(nextRpg, 'monster_kill', res.correctKills);
       if (res.maxCombo > 0) {
         nextRpg = applyQuestEvent(nextRpg, 'combo_reach', res.maxCombo, true);
@@ -946,12 +970,18 @@ export default function App() {
       }
       const expRes = grantExpToRpg(nextRpg, res.expEarned + expBonus);
       const medalRes = evaluateAutoMedals(expRes.rpg, cur.unlockedPets.length);
-      const finalRpg = medalRes.rpg;
+      const finalRpg = {
+        ...medalRes.rpg,
+        goldenMimicsCaught:
+          (medalRes.rpg.goldenMimicsCaught ?? 0) + (res.goldenMimicsCaught ?? 0),
+        maxComboEver: Math.max(medalRes.rpg.maxComboEver ?? 0, res.maxCombo),
+      };
       const claimable = countClaimableQuests(finalRpg);
+      const totalCoinsGain = res.coinsEarned + revengeDoubleCoins + shieldBonusCoins;
 
       commitProgress({
         ...cur,
-        coins: cur.coins + res.coinsEarned + shieldBonusCoins,
+        coins: cur.coins + totalCoinsGain,
         unitStars: isReview
           ? cur.unitStars
           : {
@@ -973,20 +1003,20 @@ export default function App() {
       setReward({
         unitId: activeUnit.id,
         unitTitle: isReview
-          ? '错题横版狩猎'
+          ? '通缉悬赏 · 复仇大捷'
           : wasStarterWarmup
           ? `${activeUnit.code} · 新手热身通关`
           : `${activeUnit.code} · ${activeUnit.title}`,
         subLabel:
           shieldBonusCoins > 0
-            ? '今日错词小护盾已激活！'
+            ? '今日悬赏突击已完成 · 双倍金币到手！'
             : wasStarterWarmup
-            ? '30 秒首关热身完成！已解锁换装工坊、宠物与更多浮岛玩法'
+            ? '30 秒首关热身完成！已解锁换装工坊、神秘蛋与更多浮岛玩法'
             : !isReview && activeWaves.length > 1
             ? activeWave?.label
             : undefined,
         starsEarned: res.starsEarned,
-        coinsEarned: res.coinsEarned + shieldBonusCoins,
+        coinsEarned: totalCoinsGain,
         wrongCount: res.wrongCount,
         mode: res.mode,
         newBest,
@@ -994,7 +1024,9 @@ export default function App() {
         leveledUp: finalRpg.level > levelBefore,
         newLevel: finalRpg.level,
         maxCombo: res.maxCombo,
-        loot: res.loot,
+        revengeDoubleCoins: revengeDoubleCoins > 0 ? revengeDoubleCoins : undefined,
+        feverCoinsEarned: (res.feverCoinsEarned ?? 0) > 0 ? res.feverCoinsEarned : undefined,
+        loot: effectiveLoot,
         newlyUnlockedMedals: medalRes.newlyUnlocked,
         claimableQuestsCount: claimable,
       });
@@ -1767,6 +1799,62 @@ export default function App() {
     },
     [commitProgress]
   );
+
+  const handleHatchMysteryEgg = useCallback(
+    (tier: MysteryEggTier) => {
+      const cur = progressRef.current;
+      const outcome = hatchMysteryEgg(cur, tier, COMPANION_PETS);
+      if (!outcome.ok) return outcome;
+      const medalEval = evaluateAutoMedals(outcome.progress.rpg, outcome.progress.unlockedPets.length);
+      commitProgress({
+        ...outcome.progress,
+        rpg: medalEval.rpg,
+      });
+      return outcome;
+    },
+    [commitProgress]
+  );
+
+  const handleStartPetPatrol = useCallback(
+    (petId: string, durationMin: 2 | 10) => {
+      const res = startPetPatrol(progressRef.current, petId, durationMin);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      commitProgress(res.progress);
+      return { ok: true };
+    },
+    [commitProgress]
+  );
+
+  const handleClaimPetPatrol = useCallback(() => {
+    const res = claimPetPatrolReward(progressRef.current);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    commitProgress(res.progress);
+    return { ok: true, summary: res.summary };
+  }, [commitProgress]);
+
+  const handleBuyMysteryShopOffer = useCallback(
+    (offerId: string) => {
+      const cur = progressRef.current;
+      const res = buyDailyMysteryShopOffer(cur, offerId, getLocalDateString());
+      if (!res.ok) return { ok: false, reason: res.reason };
+      commitProgress(res.progress);
+      return { ok: true, message: res.message };
+    },
+    [commitProgress]
+  );
+
+  const handleSwitchBgmTrack = useCallback((continentId: string) => {
+    audioEngine.setContinentTheme(continentId);
+    setProgress((p) => {
+      if (p.audioPrefs.bgmEnabled) return p;
+      const next = {
+        ...p,
+        audioPrefs: { ...p.audioPrefs, bgmEnabled: true },
+      };
+      audioEngine.setPrefs(true, next.audioPrefs.sfxEnabled);
+      return next;
+    });
+  }, []);
 
   const handleEquipStarChart = useCallback(
     (slotIndex: 0 | 1 | 2, speciesId: string | null) => {
@@ -2667,7 +2755,7 @@ export default function App() {
                 screen === 'LEARNING_REPORT' ? 'font-semibold text-[#1F8A5B]' : ''
               }`}
             >
-              成长档案
+              冒险手账
             </button>
             {navUnlocks.unlocked.character_hub && (
               <button
@@ -2709,7 +2797,7 @@ export default function App() {
                 screen === 'MISTAKE_BOOK' ? 'font-semibold text-[#1F8A5B]' : ''
               }`}
             >
-              {pendingMistakeCount > 0 ? `错词本 (${pendingMistakeCount})` : '错词本'}
+              {pendingMistakeCount > 0 ? `悬赏榜 (${pendingMistakeCount})` : '悬赏榜'}
             </button>
           </nav>
 
@@ -2776,7 +2864,7 @@ export default function App() {
             onClick={handleOpenLearningReport}
             className={`rounded-md px-2 py-1 whitespace-nowrap ${screen === 'LEARNING_REPORT' ? 'bg-[#EDF7E8] font-semibold text-[#1F8A5B]' : ''}`}
           >
-            档案
+            手账
           </button>
           {navUnlocks.unlocked.character_hub && (
             <button
@@ -2792,7 +2880,7 @@ export default function App() {
             onClick={() => setScreen('MISTAKE_BOOK')}
             className={`rounded-md px-2 py-1 whitespace-nowrap tabular-nums ${screen === 'MISTAKE_BOOK' ? 'bg-[#EDF7E8] font-semibold text-[#1F8A5B]' : ''}`}
           >
-            {pendingMistakeCount > 0 ? `错词(${pendingMistakeCount})` : '错词本'}
+            {pendingMistakeCount > 0 ? `悬赏(${pendingMistakeCount})` : '悬赏榜'}
           </button>
         </nav>
       )}
@@ -2804,14 +2892,14 @@ export default function App() {
             <div className="grid items-stretch gap-8 lg:grid-cols-[1.15fr_0.85fr]">
               {/* Left Focal Hero */}
               <div className="flex flex-col justify-center">
-                <p className="text-sm font-medium text-[#1F8A5B]">
-                  2024 新版人教版初中英语 · 2D 横版冒险岛式 RPG 扩充版
+                <p className="text-sm font-bold text-[#1F8A5B]">
+                  欢迎登上语境浮岛 · 属于你的奇幻冒险岛
                 </p>
                 <h1 className="mt-3 font-display text-4xl font-extrabold leading-tight tracking-tight text-[#1D2E25] text-balance sm:text-5xl">
-                  把背单词变成一场<br />语境浮岛横版冒险
+                  跳上浮岛打词怪<br />敲开神秘魔宠蛋
                 </h1>
                 <p className="mt-4 max-w-xl text-base leading-relaxed text-[#586B60]">
-                  在七大主题浮岛上二段跳、攀绳索、释放四大职业专属技能击破巡逻词怪：打怪爆装备与星力卷轴，经营树屋星光小铺、词缀魔法炼金与浮岛天象奇遇。支持 Google 一键登录云端存档，换设备也能无缝记住你的角色形象、装扮与全部进度。
+                  二段跳、攀绳索、抓逃跑的金色宝箱怪！每 3 连击开启 7 秒「星光狂热爆金币」，还能收集 12 枚浮岛闪亮贴纸、每日免费转转盘、孵出闪光异色神宠，顺手把英语词怪全通关！
                 </p>
 
                 <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -2928,12 +3016,43 @@ export default function App() {
                     size={162}
                     className="animate-float-slow drop-shadow-md"
                   />
-                  <div className="pb-2 text-center">
-                    <PetAvatar pet={activePet} size={86} stage={activePetStage} className="drop-shadow-sm" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      heroPetTapRef.current += 1;
+                      const step = ((heroPetTapRef.current - 1) % 3) + 1;
+                      audioEngine.playEggTap(step);
+                      setHeroPetWobble(false);
+                      window.requestAnimationFrame(() => setHeroPetWobble(true));
+                      const lines = [
+                        `「点我陪你冲关！」`,
+                        `「听说今天转盘有星光魔蛋！」`,
+                        `「3 连击就狂热爆金币哦！」`,
+                      ];
+                      setHeroPetPopMsg(lines[(heroPetTapRef.current - 1) % lines.length]);
+                      window.setTimeout(() => setHeroPetWobble(false), 620);
+                    }}
+                    className="group relative pb-2 text-center focus:outline-none"
+                    title="戳一戳灵伴打招呼！"
+                  >
+                    {heroPetPopMsg && (
+                      <div className="animate-pop-in absolute -top-9 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-xl border border-[#E6B85C] bg-[#FFFDF2] px-2.5 py-1 text-[11px] font-extrabold text-[#8A5006] shadow-sm">
+                        {heroPetPopMsg}
+                      </div>
+                    )}
+                    <div className={heroPetWobble ? 'animate-gentle-wobble' : 'transition-transform group-hover:scale-105'}>
+                      <PetAvatar
+                        pet={activePet}
+                        size={86}
+                        stage={activePetStage}
+                        shiny={Boolean(progress.rpg.shinyPetIds?.includes(activePet.id))}
+                        className="drop-shadow-sm"
+                      />
+                    </div>
                     <p className="mt-1 rounded-md bg-white/88 px-2 py-0.5 text-xs font-bold text-[#254036] shadow-2xs">
-                      灵伴 · {activePet.name}
+                      戳我 · {activePet.name}
                     </p>
-                  </div>
+                  </button>
                 </div>
 
                 {/* Live stats & quick jump strip */}
@@ -2991,10 +3110,10 @@ export default function App() {
               </div>
               <div>
                 <p className="font-display text-2xl font-extrabold text-[#1D2E25] tabular-nums">
-                  {allUnits.length} 单元 · 中考实战营
+                  {allUnits.length} 大章节 · 满载宝藏
                 </p>
                 <p className="mt-1 text-sm text-[#586B60]">
-                  覆盖七至九年级全课标 {allVocabPool.length} 词，配套 60 题中考完形与 AI 作文 15 分精批。
+                  边玩边通七至九年级 {allVocabPool.length} 词（同步 2024 新课标与云端存档）。
                 </p>
               </div>
             </section>
@@ -3076,6 +3195,10 @@ export default function App() {
             onClaimWeatherWonder={handleClaimWeatherWonder}
             onOpenCharacter={() => handleOpenCharacter('stats')}
             onOpenQuests={() => setScreen('QUEST_CENTER')}
+            onOpenPets={() => setScreen('PET_HUB')}
+            canSpinLuckyWheel={progress.rpg.lastLuckySpinDate !== getLocalDateString()}
+            onOpenLuckyWheel={() => setLuckyWheelOpen(true)}
+            onOpenAdventurerCard={() => setAdventurerCardOpen(true)}
           />
         )}
 
@@ -3152,6 +3275,9 @@ export default function App() {
             onUnlockCafeDish={handleUnlockCafeDish}
             onCompleteCafeShift={handleCompleteCafeShift}
             onAiChatReward={handleCompleteAiPartnerChat}
+            onBuyMysteryShopOffer={handleBuyMysteryShopOffer}
+            onOpenPetHub={() => setScreen('PET_HUB')}
+            onSwitchBgmTrack={handleSwitchBgmTrack}
           />
         )}
 
@@ -3176,6 +3302,7 @@ export default function App() {
             onUseMakeupCard={handleUseMakeupCard}
             onStartDailyShield={handleStartDailyShield}
             onJumpWeakArea={handleJumpWeakArea}
+            onOpenAdventurerCard={() => setAdventurerCardOpen(true)}
             onBack={() => setScreen('WORLD_MAP')}
           />
         )}
@@ -3272,6 +3399,15 @@ export default function App() {
             onStartReading={() => setScreen('READING_QUEST')}
             onStartPhonics={() => setScreen('PHONICS_QUIZ')}
             onSpeakingReward={(res) => handlePronunciationResult(res, true)}
+            hasClaimedSupply={Boolean(progress.rpg.previewSupplyUnitIds?.includes(activeUnit.id))}
+            onClaimSupplyBiscuit={() => {
+              const res = claimPreviewSupplyBiscuit(progressRef.current, activeUnit.id);
+              if (res.ok) {
+                commitProgress(res.progress);
+                return true;
+              }
+              return false;
+            }}
           />
         )}
 
@@ -3286,7 +3422,7 @@ export default function App() {
             }
             unitCode={
               isReviewMode
-                ? '错词本'
+                ? '悬赏榜 · 2× 赏金'
                 : starterWarmupActive
                 ? '第 1 关热身'
                 : activeWaves.length > 1
@@ -3375,6 +3511,7 @@ export default function App() {
             onToggleHideBattleHat={handleToggleHideBattleHat}
             onOpenPartyQuest={handleStartPartyQuest}
             onOpenFashionShow={handleOpenFashionShow}
+            onHatchEgg={handleHatchMysteryEgg}
           />
         )}
 
@@ -3476,6 +3613,9 @@ export default function App() {
             reward={reward}
             activePet={activePet}
             petStage={getPetStageForXp(progress.rpg.petGrowth?.[activePet.id]?.xp ?? 0)}
+            onClaimBonusFlip={(kind: BonusFlipRewardKind, amount: number) => {
+              commitProgress(claimBonusFlipReward(progressRef.current, kind, amount));
+            }}
             onBackToMap={() => {
               setReviewWords([]);
               if (reward.mode === 'review') {
@@ -3509,6 +3649,7 @@ export default function App() {
             }
             onOpenAtelier={() => handleOpenCharacter('atelier')}
             onOpenQuests={() => setScreen('QUEST_CENTER')}
+            onOpenPets={() => setScreen('PET_HUB')}
           />
         )}
 
@@ -3520,6 +3661,13 @@ export default function App() {
             coins={progress.coins}
             biscuits={progress.rpg.consumables.petBiscuit ?? 0}
             petGrowth={progress.rpg.petGrowth ?? {}}
+            mysteryEggs={progress.rpg.mysteryEggs}
+            shinyPetIds={progress.rpg.shinyPetIds}
+            totalEggsHatched={progress.rpg.totalEggsHatched ?? 0}
+            petPatrol={progress.rpg.petPatrol ?? null}
+            onStartPatrol={handleStartPetPatrol}
+            onClaimPatrol={handleClaimPetPatrol}
+            onHatchEgg={handleHatchMysteryEgg}
             onSelectPet={handleSelectPet}
             onUnlockPet={handleUnlockPet}
             onFeedPet={handleFeedPet}
@@ -3683,6 +3831,34 @@ export default function App() {
         onResolveConflictUseCloud={handleResolveConflictUseCloud}
         onResolveConflictUseLocal={handleResolveConflictUseLocal}
       />
+
+      <DailyLuckyWheelModal
+        open={luckyWheelOpen}
+        canSpin={progress.rpg.lastLuckySpinDate !== getLocalDateString()}
+        totalSpins={progress.rpg.totalLuckySpins ?? 0}
+        onSpin={() => {
+          const res = spinDailyLuckyWheel(progressRef.current, getLocalDateString());
+          if (res.ok) {
+            commitProgress(res.progress);
+          }
+          return {
+            ok: res.ok,
+            reason: res.reason,
+            prize: res.prize,
+            prizeIndex: res.prizeIndex,
+          };
+        }}
+        onClose={() => setLuckyWheelOpen(false)}
+      />
+
+      {adventurerCardOpen && (
+        <AdventurerCardModal
+          progress={progress}
+          derived={derived}
+          activePet={activePet}
+          onClose={() => setAdventurerCardOpen(false)}
+        />
+      )}
     </div>
   );
 }

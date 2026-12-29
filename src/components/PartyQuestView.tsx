@@ -446,6 +446,12 @@ export function PartyQuestView({
   const [bossLog, setBossLog] = useState<string>('三人小队站稳阵型！答对词义即可联动伙伴发动协力连击！');
   const [bossLocked, setBossLocked] = useState<boolean>(false);
   const [bossDefeated, setBossDefeated] = useState<boolean>(false);
+  const [ultOverlay, setUltOverlay] = useState<{
+    ultDmg: number;
+    bonusCoins: number;
+    ultNames: string;
+  } | null>(null);
+  const ultBonusCoinsRef = useRef(0);
 
   const timerRef = useRef<number | null>(null);
   const speechTimerRef = useRef<number | null>(null);
@@ -590,6 +596,8 @@ export function PartyQuestView({
     setBossHp(selectedPq.bossMaxHp);
     setBossDefeated(false);
     setBossLocked(false);
+    setUltOverlay(null);
+    ultBonusCoinsRef.current = 0;
 
     const targets = shuffleArray(pqWordPool).slice(0, 3);
     setStage1Targets(targets);
@@ -842,7 +850,8 @@ export function PartyQuestView({
           (starsEarned === 3 && selectedPq.id === 'pq_moonlight_box' ? 1 : 0),
       };
       const coinsEarned = Math.round(
-        (selectedPq.rewardCoins + (starsEarned === 3 ? 40 : 0)) * derived.coinMultiplier
+        (selectedPq.rewardCoins + (starsEarned === 3 ? 40 : 0) + ultBonusCoinsRef.current) *
+          derived.coinMultiplier
       );
       const expEarned = Math.round(selectedPq.rewardExp * derived.expMultiplier);
 
@@ -938,7 +947,7 @@ export function PartyQuestView({
   const handleSynergyUltimate = () => {
     if (synergy < 100 || bossLocked || bossDefeated || partyHp <= 0) return;
     setBossLocked(true);
-    audioEngine.playLevelUp();
+    audioEngine.playConfettiFanfare();
     const ultDmg = Math.round(computeHeroStrike() * 2.5);
     const nextBossHp = Math.max(0, bossHp - ultDmg);
     setSynergy(0);
@@ -947,19 +956,25 @@ export function PartyQuestView({
     if (hasLuna) {
       setPartyHp((hp) => Math.min(maxPartyHp, hp + 28));
     }
+    const bonusCoins = 30;
+    ultBonusCoinsRef.current += bonusCoins;
     const ultNames = companions.map((c) => c.ultimateName).join(' × ');
-    setBossLog(`三人星光合体技「${ultNames}」爆发！轰出 ${ultDmg} 点超高伤害！`);
+    setUltOverlay({ ultDmg, bonusCoins, ultNames });
+    setBossLog(
+      `三人星光合体技「${ultNames}」爆发！轰出 ${ultDmg} 点超高伤害 · 额外 +${bonusCoins} 枫币！`
+    );
     speakCompanionLine('custom', `合体技命中啦！${selectedPq.bossName}被星光震退了！`);
 
     scheduleAction(() => {
       setBossHurt(false);
+      setUltOverlay(null);
       if (nextBossHp <= 0) {
         finishPartyVictory(wrongCount);
       } else {
         setBossQuestion(buildNextBossQuestion(pqWordPool, bossQuestion?.target.id));
         setBossLocked(false);
       }
-    }, 820);
+    }, 1550);
   };
 
   const handleRetryBossStage = () => {
@@ -969,6 +984,8 @@ export function PartyQuestView({
     setSynergy(45);
     setBossDefeated(false);
     setBossLocked(false);
+    setUltOverlay(null);
+    ultBonusCoinsRef.current = 0;
     setBossQuestion(buildNextBossQuestion(pqWordPool));
     setBossLog('露娜的治愈星阵生效，小队状态恢复如初！再挑战一次 Boss 吧！');
   };
@@ -1765,6 +1782,48 @@ export function PartyQuestView({
             )
           )}
         </section>
+      )}
+
+      {/* Trio Synergy Ultimate Cutscene Overlay */}
+      {ultOverlay && (
+        <div
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-br from-[#2B1B54]/85 via-[#4A2575]/85 to-[#1F4A59]/85 p-4 backdrop-blur-xs"
+          role="status"
+          aria-live="assertive"
+        >
+          <div className="w-full max-w-2xl rounded-3xl border-2 border-[#FFD966] bg-[#1E143B]/95 p-6 text-center shadow-2xl">
+            <div className="text-xs font-extrabold tracking-widest text-[#FFE082]">
+              三人星光合体大招演出
+            </div>
+            <div className="mt-4 flex items-center justify-center gap-4 sm:gap-6">
+              {companions.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex flex-col items-center rounded-2xl border border-[#FFE082]/40 bg-white/10 px-3 py-2.5"
+                >
+                  <CompanionPortrait companion={c} size={76} />
+                  <span className="mt-1 font-display text-xs font-extrabold text-white">
+                    {c.name}
+                  </span>
+                  <span className="text-[10px] font-semibold text-[#FFE082]">
+                    {c.ultimateName}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 font-display text-lg font-extrabold text-[#FFF7D6]">
+              {ultOverlay.ultNames}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-3 tabular-nums">
+              <span className="rounded-xl bg-[#D98218] px-4 py-1.5 font-display text-xl font-extrabold text-white shadow">
+                -{ultOverlay.ultDmg} 暴击伤害！
+              </span>
+              <span className="rounded-xl bg-[#1F8A5B] px-3.5 py-1.5 text-sm font-extrabold text-white shadow">
+                额外 +{ultOverlay.bonusCoins} 枫币
+              </span>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

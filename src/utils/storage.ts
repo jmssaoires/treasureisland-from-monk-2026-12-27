@@ -907,6 +907,42 @@ function sanitizeRpgState(raw: unknown, legacyTotalStars: number): RpgState {
         : [];
       return { date: dateStr, boughtOfferIds };
     })(),
+    lastLuckySpinDate:
+      typeof raw.lastLuckySpinDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.lastLuckySpinDate)
+        ? raw.lastLuckySpinDate
+        : '',
+    totalLuckySpins: sanitizeNonNegInt(raw.totalLuckySpins, 0, 9999),
+    goldenMimicsCaught: sanitizeNonNegInt(raw.goldenMimicsCaught, 0, 9999),
+    maxComboEver: sanitizeNonNegInt(raw.maxComboEver, 0, 9999),
+    previewSupplyUnitIds: Array.isArray(raw.previewSupplyUnitIds)
+      ? Array.from(
+          new Set(
+            raw.previewSupplyUnitIds
+              .filter((id): id is string => typeof id === 'string' && id.length <= 80)
+              .slice(0, 120)
+          )
+        )
+      : [],
+    petPatrol: (() => {
+      const p = isPlainObject(raw.petPatrol) ? raw.petPatrol : null;
+      if (!p) return null;
+      const petId = typeof p.petId === 'string' && p.petId.length <= 60 ? p.petId : '';
+      const startedAtMs =
+        typeof p.startedAtMs === 'number' && Number.isFinite(p.startedAtMs) && p.startedAtMs > 0
+          ? Math.floor(p.startedAtMs)
+          : 0;
+      const durationMin =
+        typeof p.durationMin === 'number' && Number.isFinite(p.durationMin)
+          ? Math.min(120, Math.max(0, Math.floor(p.durationMin)))
+          : 0;
+      const totalPatrols = sanitizeNonNegInt(p.totalPatrols, 0, 99999);
+      return {
+        petId: startedAtMs > 0 && durationMin > 0 ? petId : '',
+        startedAtMs: petId && durationMin > 0 ? startedAtMs : 0,
+        durationMin: petId && startedAtMs > 0 ? durationMin : 0,
+        totalPatrols,
+      };
+    })(),
     onboardingDone:
       typeof raw.onboardingDone === 'boolean'
         ? raw.onboardingDone
